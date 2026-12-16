@@ -8,7 +8,7 @@
 
   <!-- ID định danh duy nhất cho Add-in (GUID) -->
   <Id>b785d0d8-5f2d-424a-9e12-427df18bb01a</Id>
-  <Version>1.1.0.0</Version>
+  <Version>1.2.0.0</Version>
   <ProviderName>Duy Bảo</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Duy Bảo - Word Tools" />
@@ -130,13 +130,13 @@
         <bt:String id="ThesisTab.Label" DefaultValue="Duy Bảo" />
         <bt:String id="ThesisGroup.Label" DefaultValue="Công cụ Bảng" />
         <bt:String id="TaskpaneButton.Label" DefaultValue="Format Tables" />
-        <bt:String id="RefreshButton.Label" DefaultValue="Cập nhật Add-in" />
+        <bt:String id="RefreshButton.Label" DefaultValue="Kiểm tra cập nhật" />
         <bt:String id="HskButton.Label" DefaultValue="Soạn bài HSK" />
       </bt:ShortStrings>
       <bt:LongStrings>
         <bt:String id="GetStarted.Description" DefaultValue="Add-in tự động định dạng bảng theo chuẩn khóa luận (font Times New Roman, căn lề, viền lưới)." />
         <bt:String id="TaskpaneButton.Tooltip" DefaultValue="Mở bảng điều khiển Task Pane để tự động định dạng bảng đang chọn hoặc toàn bộ bảng trong tài liệu." />
-        <bt:String id="RefreshButton.Tooltip" DefaultValue="Xóa cache và tải lại phiên bản mới nhất của Add-in." />
+        <bt:String id="RefreshButton.Tooltip" DefaultValue="Kiểm tra phiên bản mới nhất của Add-in và hỏi xác nhận cập nhật." />
         <bt:String id="HskButton.Tooltip" DefaultValue="Mở bảng Soạn bài HSK: chuyển markdown của Gemini đã dán vào Word thành bài học trình bày sẵn." />
       </bt:LongStrings>
     </Resources>
