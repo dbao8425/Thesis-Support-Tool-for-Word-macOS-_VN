@@ -8,7 +8,7 @@
 
   <!-- ID định danh duy nhất cho Add-in (GUID) -->
   <Id>b785d0d8-5f2d-424a-9e12-427df18bb01a</Id>
-  <Version>1.0.0.0</Version>
+  <Version>1.1.0.0</Version>
   <ProviderName>Duy Bảo</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Duy Bảo - Word Tools" />
@@ -86,6 +86,22 @@
                     <FunctionName>refreshAddin</FunctionName>
                   </Action>
                 </Control>
+                <Control xsi:type="Button" id="HskTaskpaneButton">
+                  <Label resid="HskButton.Label" />
+                  <Supertip>
+                    <Title resid="HskButton.Label" />
+                    <Description resid="HskButton.Tooltip" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="HskIcon.16x16" />
+                    <bt:Image size="32" resid="HskIcon.32x32" />
+                    <bt:Image size="80" resid="HskIcon.80x80" />
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>HskTaskpaneId</TaskpaneId>
+                    <SourceLocation resid="Hsk.Url" />
+                  </Action>
+                </Control>
               </Group>
               <Label resid="ThesisTab.Label" />
             </CustomTab>
@@ -99,11 +115,15 @@
         <bt:Image id="Icon.16x16" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/assets/icon-16.png"/>
         <bt:Image id="Icon.32x32" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/assets/icon-32.png"/>
         <bt:Image id="Icon.80x80" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/assets/icon-80.png"/>
+        <bt:Image id="HskIcon.16x16" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/assets/hsk-16.png"/>
+        <bt:Image id="HskIcon.32x32" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/assets/hsk-32.png"/>
+        <bt:Image id="HskIcon.80x80" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/assets/hsk-80.png"/>
       </bt:Images>
       <bt:Urls>
         <bt:Url id="GetStarted.LearnMoreUrl" DefaultValue="https://go.microsoft.com/fwlink/?LinkId=276812" />
         <bt:Url id="Commands.Url" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/taskpane.html" />
         <bt:Url id="Taskpane.Url" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/taskpane.html" />
+        <bt:Url id="Hsk.Url" DefaultValue="https://dbao8425.github.io/Thesis-Support-Tool-for-Word-macOS-_VN/hsk.html" />
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="GetStarted.Title" DefaultValue="Khởi chạy Công cụ Duy Bảo" />
@@ -111,11 +131,13 @@
         <bt:String id="ThesisGroup.Label" DefaultValue="Công cụ Bảng" />
         <bt:String id="TaskpaneButton.Label" DefaultValue="Format Tables" />
         <bt:String id="RefreshButton.Label" DefaultValue="Cập nhật Add-in" />
+        <bt:String id="HskButton.Label" DefaultValue="Soạn bài HSK" />
       </bt:ShortStrings>
       <bt:LongStrings>
         <bt:String id="GetStarted.Description" DefaultValue="Add-in tự động định dạng bảng theo chuẩn khóa luận (font Times New Roman, căn lề, viền lưới)." />
         <bt:String id="TaskpaneButton.Tooltip" DefaultValue="Mở bảng điều khiển Task Pane để tự động định dạng bảng đang chọn hoặc toàn bộ bảng trong tài liệu." />
         <bt:String id="RefreshButton.Tooltip" DefaultValue="Xóa cache và tải lại phiên bản mới nhất của Add-in." />
+        <bt:String id="HskButton.Tooltip" DefaultValue="Mở bảng Soạn bài HSK: chuyển markdown của Gemini đã dán vào Word thành bài học trình bày sẵn." />
       </bt:LongStrings>
     </Resources>
   </VersionOverrides>
