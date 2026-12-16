@@ -19,6 +19,14 @@ Office.onReady((info) => {
     initAddinReloadListener();
     if (info.host === Office.HostType.Word) {
         document.getElementById("btn-hsk-normalize").onclick = normalizeLessons;
+        const filterInput = document.getElementById("hsk-lesson-filter");
+        if (filterInput) {
+            filterInput.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" && !document.getElementById("btn-hsk-normalize").disabled) {
+                    normalizeLessons();
+                }
+            });
+        }
     } else {
         showStatus("Trang này chỉ chạy trong Microsoft Word.", "warning");
     }
@@ -54,6 +62,8 @@ function esc(s) {
 
 function setBusy(busy) {
     document.getElementById("btn-hsk-normalize").disabled = busy;
+    const filterInput = document.getElementById("hsk-lesson-filter");
+    if (filterInput) filterInput.disabled = busy;
 }
 
 /* ---------------------------------------------------------------- *
@@ -219,6 +229,14 @@ async function applyPageSetup(context, notes) {
  * ---------------------------------------------------------------- */
 
 async function normalizeLessons() {
+    const filterEl = document.getElementById("hsk-lesson-filter");
+    const filter = Parser.parseLessonFilter(filterEl ? filterEl.value : "");
+    if (filter.error) {
+        showReport("");
+        showStatus(filter.error, "error");
+        return;
+    }
+
     setBusy(true);
     showReport("");
     showStatus("Đang tìm bài học trong tài liệu…", "info");
@@ -247,9 +265,18 @@ async function normalizeLessons() {
                 return;
             }
 
+            const { matched: targetRegions, missing, available } = Parser.filterRegions(regions, filter);
+            if (!targetRegions.length) {
+                const availMsg = available.length
+                    ? ` Trong tài liệu đang có bài chưa chuẩn hóa số: ${available.join(", ")}.`
+                    : "";
+                showStatus(`Không tìm thấy bài chưa chuẩn hóa số ${filter.ordered.join(", ")}.${availMsg}`, "warning");
+                return;
+            }
+
             // Phân tích tất cả trước khi sửa, để lỗi không làm hỏng một nửa tài liệu
             const font = pickEastAsiaFont();
-            const jobs = regions.map((r) => {
+            const jobs = targetRegions.map((r) => {
                 const texts = info.slice(r.start, r.end + 1).map((p) => p.text);
                 const parsed = Parser.parseLesson(texts);
                 const nonEmpty = texts.filter((t) => Parser.trimAscii(t)).length;
@@ -308,6 +335,9 @@ async function normalizeLessons() {
             await context.sync();
 
             const notes = [];
+            if (missing.length) {
+                notes.push(`Không tìm thấy bài chưa chuẩn hóa số: ${missing.join(", ")}.`);
+            }
             if (font.note) notes.push(font.note);
             try {
                 await applyStyles(context, styleNames, font.font, notes);

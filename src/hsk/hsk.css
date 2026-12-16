@@ -5,6 +5,48 @@
     line-height: 1;
 }
 
+.hsk-filter-card {
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.hsk-filter-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #ffffff;
+    font-family: inherit;
+    font-size: 13px;
+    color: var(--text-primary);
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.hsk-filter-input:focus {
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 2px rgba(43, 87, 154, 0.15);
+}
+
+.hsk-filter-input:disabled {
+    background: var(--secondary-color);
+    color: var(--text-secondary);
+}
+
+.hsk-filter-hint {
+    font-size: 11px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.hsk-filter-hint code {
+    font-size: 10.5px;
+    background: var(--secondary-color);
+    padding: 0 3px;
+    border-radius: 3px;
+}
+
 .hsk-report {
     margin-top: 10px;
     padding: 10px 12px;

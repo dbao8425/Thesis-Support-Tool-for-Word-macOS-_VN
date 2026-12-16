@@ -1161,36 +1161,94 @@ function initAddinReloadListener() {
     } catch {}
 }
 
+async function triggerAddinReload() {
+    try {
+        localStorage.setItem("thesis_addin_force_reload", String(Date.now()));
+    } catch {}
+
+    try {
+        if (typeof BroadcastChannel !== "undefined") {
+            const ch = new BroadcastChannel("thesis_addin_channel");
+            ch.postMessage("force_reload");
+            ch.close();
+        }
+    } catch {}
+
+    try {
+        if ("caches" in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+    } catch {}
+}
+
 /**
- * Hàm ExecuteFunction được gọi khi bấm nút "Cập nhật Add-in" trên Ribbon Bar
+ * Hàm ExecuteFunction được gọi khi bấm nút "Kiểm tra cập nhật" trên Ribbon Bar.
+ * Mở hộp thoại kiểm tra phiên bản mới và hỏi xác nhận trước khi tải lại Add-in.
  * @param {Office.AddinCommands.Event} event
  */
 async function refreshAddin(event) {
-    try {
-        try {
-            localStorage.setItem("thesis_addin_force_reload", String(Date.now()));
-        } catch {}
-
-        try {
-            if (typeof BroadcastChannel !== "undefined") {
-                const ch = new BroadcastChannel("thesis_addin_channel");
-                ch.postMessage("force_reload");
-                ch.close();
-            }
-        } catch {}
-
-        try {
-            if ("caches" in window) {
-                const keys = await caches.keys();
-                await Promise.all(keys.map((k) => caches.delete(k)));
-            }
-        } catch {}
-    } finally {
+    let finished = false;
+    const done = () => {
+        if (finished) return;
+        finished = true;
         try {
             if (event && typeof event.completed === "function") {
                 event.completed();
             }
         } catch {}
+    };
+
+    try {
+        const currentBuild = typeof __ADDIN_BUILD_ID__ !== "undefined" ? __ADDIN_BUILD_ID__ : "";
+        const currentVer = typeof __ADDIN_VERSION__ !== "undefined" ? __ADDIN_VERSION__ : "";
+        const dialogUrl = new URL("update-dialog.html", window.location.href);
+        if (currentBuild) dialogUrl.searchParams.set("current", currentBuild);
+        if (currentVer) dialogUrl.searchParams.set("ver", currentVer);
+        dialogUrl.searchParams.set("_t", String(Date.now()));
+
+        if (Office && Office.context && Office.context.ui && typeof Office.context.ui.displayDialogAsync === "function") {
+            Office.context.ui.displayDialogAsync(
+                dialogUrl.toString(),
+                { height: 36, width: 34 },
+                (asyncResult) => {
+                    if (asyncResult.status !== Office.AsyncResultStatus.Succeeded) {
+                        done();
+                        return;
+                    }
+                    const dialog = asyncResult.value;
+                    dialog.addEventHandler(Office.EventType.DialogMessageReceived, async (arg) => {
+                        let msg = {};
+                        try {
+                            msg = JSON.parse(arg.message || "{}");
+                        } catch {}
+                        try {
+                            dialog.close();
+                        } catch {}
+                        if (msg.action === "update") {
+                            await triggerAddinReload();
+                            done();
+                            // Tải lại cả FunctionFile để lần kiểm tra sau dùng buildId mới
+                            setTimeout(() => {
+                                try { forceReloadTaskpane(); } catch {}
+                            }, 300);
+                        } else {
+                            done();
+                        }
+                    });
+                    dialog.addEventHandler(Office.EventType.DialogEventReceived, () => {
+                        done();
+                    });
+                }
+            );
+            return;
+        }
+
+        // Dự phòng nếu môi trường không hỗ trợ Dialog API
+        await triggerAddinReload();
+        done();
+    } catch (e) {
+        done();
     }
 }
 

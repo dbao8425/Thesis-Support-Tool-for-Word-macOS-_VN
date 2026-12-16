@@ -23,6 +23,13 @@
         </header>
 
         <main class="actions">
+            <div class="config-card hsk-filter-card">
+                <label class="config-label" for="hsk-lesson-filter">Số hiệu bài cần chuẩn hóa</label>
+                <input id="hsk-lesson-filter" class="hsk-filter-input" type="text"
+                       placeholder="Để trống = tất cả (VD: 1, 3, 5-7)" autocomplete="off" spellcheck="false">
+                <p class="hsk-filter-hint">Nhập số bài muốn xử lý (VD: <code>1</code>, <code>1, 3</code>, <code>2-4</code>). Để trống để chuẩn hóa tất cả.</p>
+            </div>
+
             <button id="btn-hsk-normalize" class="btn btn-primary">
                 <span class="btn-icon">✨</span>
                 <span class="btn-text">Chuẩn hóa bài học</span>
@@ -40,6 +47,7 @@
             <h2 class="rules-title">Cách dùng:</h2>
             <ul class="rules-list">
                 <li>Trong Google AI Studio, bấm <strong>biểu tượng sao chép</strong> của câu trả lời rồi dán vào Word bằng <strong>Cmd+V</strong>.</li>
+                <li>Nhập <strong>Số hiệu bài</strong> nếu chỉ muốn định dạng một số bài cụ thể (VD: <code>1</code>, <code>1, 3</code>, <code>2-4</code>); để trống để xử lý tất cả.</li>
                 <li>Bấm <strong>Chuẩn hóa bài học</strong>. Không cần bôi đen.</li>
                 <li>Công cụ tìm dòng <code># 第…课</code> và xử lý từ đó đến bài kế tiếp. Bài đã chuẩn hóa được giữ nguyên.</li>
                 <li>Phần markdown dán thêm (VD <code>## 课文</code>) dưới một bài đã chuẩn hóa được tính là phần tiếp của bài đó.</li>

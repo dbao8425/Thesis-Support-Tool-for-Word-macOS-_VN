@@ -268,6 +268,63 @@ check("gói OOXML có styles, numbering, không có đường kẻ ngang", () =>
     assert.ok(!/<w:(rFonts|sz|color|jc|spacing|ind)\b/.test(doc), "không định dạng thủ công trong nội dung");
 });
 
+/* ---------------- 6. Lọc theo số hiệu bài ---------------- */
+console.log("6. Lọc theo số hiệu bài");
+check("trích xuất số hiệu bài từ chữ Hán và chữ số Ả Rập", () => {
+    assert.strictEqual(P.extractLessonNumber("# 第一课：她请我们吃了北京烤鸭"), 1);
+    assert.strictEqual(P.extractLessonNumber("第十课：测试"), 10);
+    assert.strictEqual(P.extractLessonNumber("第十一课：测试"), 11);
+    assert.strictEqual(P.extractLessonNumber("第二十课：测试"), 20);
+    assert.strictEqual(P.extractLessonNumber("第二十五课：测试"), 25);
+    assert.strictEqual(P.extractLessonNumber("# 第 12 课：测试"), 12);
+    assert.strictEqual(P.extractLessonNumber("第一百零一课：测试"), 101);
+    assert.strictEqual(P.extractLessonNumber("không phải tên bài"), null);
+});
+
+check("phân tích ô nhập số hiệu bài (trống, đơn, danh sách, khoảng, chữ Hán)", () => {
+    assert.strictEqual(P.parseLessonFilter("").all, true);
+    assert.strictEqual(P.parseLessonFilter("   ").all, true);
+
+    const f1 = P.parseLessonFilter("1, 3, 5-7");
+    assert.strictEqual(f1.error, null);
+    assert.strictEqual(f1.all, false);
+    assert.deepStrictEqual(f1.ordered, [1, 3, 5, 6, 7]);
+
+    const f2 = P.parseLessonFilter("Bài 2, 第十二课, 4 - 5");
+    assert.strictEqual(f2.error, null);
+    assert.deepStrictEqual(f2.ordered, [2, 12, 4, 5]);
+
+    assert.ok(P.parseLessonFilter("abc").error);
+    assert.ok(P.parseLessonFilter("5-2").error);
+    assert.ok(P.parseLessonFilter("0").error);
+});
+
+check("lọc đúng vùng bài và vùng tiếp nối theo số hiệu", () => {
+    const paras = [
+        { text: "第一课：已格式化", isHeading1: true },
+        { text: "## 课文", isHeading1: false },
+        { text: "> **A：** 你好", isHeading1: false },
+        { text: "# 第二课：测试二", isHeading1: false },
+        { text: "## 生词", isHeading1: false },
+        { text: "# 第3课：测试三", isHeading1: false },
+        { text: "## 生词", isHeading1: false }
+    ];
+    const { regions } = P.findRegions(paras);
+    assert.strictEqual(regions.length, 3);
+    assert.deepStrictEqual(regions.map(r => r.lessonNumber), [1, 2, 3]);
+
+    const res2 = P.filterRegions(regions, P.parseLessonFilter("2"));
+    assert.strictEqual(res2.matched.length, 1);
+    assert.strictEqual(res2.matched[0].lessonNumber, 2);
+    assert.deepStrictEqual(res2.missing, []);
+
+    const res1and5 = P.filterRegions(regions, P.parseLessonFilter("1, 5"));
+    assert.strictEqual(res1and5.matched.length, 1);
+    assert.strictEqual(res1and5.matched[0].kind, "continuation");
+    assert.deepStrictEqual(res1and5.missing, [5]);
+    assert.deepStrictEqual(res1and5.available, [1, 2, 3]);
+});
+
 if (process.argv.includes("--dump")) {
     const dir = process.argv[process.argv.indexOf("--dump") + 1];
     const parts = B.buildDocxParts(blocks, { eastAsiaFont: process.env.EA_FONT || "KaiTi" });

@@ -57,6 +57,143 @@ function normTitle(text) {
         .replace(/\s+/g, " ");
 }
 
+const ZH_DIGITS = {
+    "〇": 0, "零": 0, "一": 1, "二": 2, "两": 2, "兩": 2,
+    "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
+};
+
+function parseChineseNumber(str) {
+    const s = trimAscii(String(str || ""));
+    if (!s) return null;
+    if (/^\d+$/.test(s)) {
+        const n = parseInt(s, 10);
+        return n > 0 ? n : null;
+    }
+    // Hỗ trợ 1..999: 一..九, 十, 十一..十九, 二十..九十九, 一百..九百九十九
+    let total = 0;
+    let cur = 0;
+    let hasUnit = false;
+    let prevDigit = false;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch in ZH_DIGITS) {
+            const d = ZH_DIGITS[ch];
+            if (prevDigit) {
+                // Dạng ghép chữ số từng con, VD "一二" -> 12
+                cur = cur * 10 + d;
+            } else {
+                cur = d;
+                prevDigit = true;
+            }
+        } else if (ch === "十") {
+            total += (prevDigit ? cur : 1) * 10;
+            cur = 0;
+            prevDigit = false;
+            hasUnit = true;
+        } else if (ch === "百") {
+            if (!prevDigit) return null;
+            total += cur * 100;
+            cur = 0;
+            prevDigit = false;
+            hasUnit = true;
+        } else {
+            return null;
+        }
+    }
+    total += cur;
+    if (!hasUnit && total === 0) return null;
+    return total > 0 ? total : null;
+}
+
+function extractLessonNumber(title) {
+    if (!title) return null;
+    const t = normTitle(title);
+    const m = t.match(/^第\s*([^课\n]{1,8}?)\s*课/);
+    if (!m) return null;
+    return parseChineseNumber(m[1]);
+}
+
+function parseSingleLessonToken(token) {
+    let s = trimAscii(String(token || ""));
+    if (!s) return null;
+    // Cho phép "第1课", "第一课", "Bài 1", "bài 12"
+    const mZh = s.match(/^第\s*([^课\n]{1,8}?)\s*课$/);
+    if (mZh) s = mZh[1];
+    else {
+        const mVi = s.match(/^b[aà]i\s+(\S+)$/i);
+        if (mVi) s = mVi[1];
+    }
+    return parseChineseNumber(s);
+}
+
+/**
+ * Phân tích ô nhập số hiệu bài:
+ *   ""             -> { all: true, numbers: null, ordered: [], error: null }
+ *   "1, 3, 5-7"    -> { all: false, numbers: Set([1,3,5,6,7]), ordered: [1,3,5,6,7], error: null }
+ */
+function parseLessonFilter(input) {
+    const raw = trimAscii(String(input || ""));
+    if (!raw) return { all: true, numbers: null, ordered: [], error: null };
+
+    // Gộp khoảng trắng quanh dấu gạch nối để "2 - 4" thành "2-4", bỏ tiền tố "Bài "
+    const normalized = raw
+        .replace(/\bb[aà]i\s+/gi, "")
+        .replace(/\s*[-–—]\s*/g, "-");
+    const tokens = normalized.split(/[,;，、\s]+/).filter(Boolean);
+    const numbers = new Set();
+    const ordered = [];
+
+    for (const tok of tokens) {
+        if (tok.includes("-")) {
+            const parts = tok.split("-");
+            if (parts.length !== 2) {
+                return { all: false, numbers: null, ordered: [], error: `Khoảng bài không hợp lệ: "${tok}". Ví dụ đúng: 2-4.` };
+            }
+            const a = parseSingleLessonToken(parts[0]);
+            const b = parseSingleLessonToken(parts[1]);
+            if (a === null || b === null || a > b) {
+                return { all: false, numbers: null, ordered: [], error: `Khoảng bài không hợp lệ: "${tok}". Ví dụ đúng: 2-4.` };
+            }
+            if (b - a > 200) {
+                return { all: false, numbers: null, ordered: [], error: `Khoảng bài quá lớn: "${tok}".` };
+            }
+            for (let n = a; n <= b; n++) {
+                if (!numbers.has(n)) {
+                    numbers.add(n);
+                    ordered.push(n);
+                }
+            }
+        } else {
+            const n = parseSingleLessonToken(tok);
+            if (n === null) {
+                return { all: false, numbers: null, ordered: [], error: `Số hiệu bài không hợp lệ: "${tok}". Ví dụ đúng: 1 hoặc 1, 3, 5-7.` };
+            }
+            if (!numbers.has(n)) {
+                numbers.add(n);
+                ordered.push(n);
+            }
+        }
+    }
+
+    return { all: false, numbers, ordered, error: null };
+}
+
+function filterRegions(regions, filter) {
+    const availableSet = new Set();
+    for (const r of regions) {
+        if (r.lessonNumber != null) availableSet.add(r.lessonNumber);
+    }
+    const available = Array.from(availableSet).sort((a, b) => a - b);
+
+    if (!filter || filter.all) {
+        return { matched: regions, missing: [], available };
+    }
+    const matched = regions.filter((r) => r.lessonNumber != null && filter.numbers.has(r.lessonNumber));
+    const matchedSet = new Set(matched.map((r) => r.lessonNumber));
+    const missing = filter.ordered.filter((n) => !matchedSet.has(n));
+    return { matched, missing, available };
+}
+
 /* ---------------------------------------------------------------- *
  * Markdown nội dòng: **đậm**, *nghiêng*, ***đậm nghiêng***, `code` → đậm
  * ---------------------------------------------------------------- */
@@ -592,6 +729,7 @@ function findRegions(paras) {
     const regions = [];
     let cur = null;
     let seenNormalized = false;
+    let lastNormalizedTitle = null;
     let orphan = false;
 
     const close = (endIdx) => {
@@ -610,17 +748,25 @@ function findRegions(paras) {
             const t = normTitle(text);
             if (cur && cur.kind === "titled" && cur.title === t) continue; // tên bài lặp lại
             close(i - 1);
-            cur = { start: i, end: i, kind: "titled", title: t };
+            cur = { start: i, end: i, kind: "titled", title: t, lessonNumber: extractLessonNumber(t) };
             continue;
         }
         if (p.isHeading1 && isLessonTitleText(trimAscii(text))) {
             close(i - 1);
             seenNormalized = true;
+            lastNormalizedTitle = normTitle(text);
             continue;
         }
         if (!cur && /^\s*#{2,6}\s+\S/.test(text)) {
             if (seenNormalized) {
-                cur = { start: i, end: i, kind: "continuation", title: null };
+                cur = {
+                    start: i,
+                    end: i,
+                    kind: "continuation",
+                    title: null,
+                    parentTitle: lastNormalizedTitle,
+                    lessonNumber: extractLessonNumber(lastNormalizedTitle)
+                };
             } else {
                 orphan = true;
             }
@@ -644,6 +790,9 @@ const api = {
     parseLesson,
     parseInline,
     findRegions,
+    filterRegions,
+    extractLessonNumber,
+    parseLessonFilter,
     isRawLessonTitle,
     isLessonTitleText,
     looksLikeMarkdown,
