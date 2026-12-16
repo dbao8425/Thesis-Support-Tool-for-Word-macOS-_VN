@@ -1,0 +1,40 @@
+/* Bổ sung cho trang Soạn bài HSK (dùng chung taskpane.css) */
+.hsk-badge {
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.hsk-report {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-card);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+.hsk-report h3 {
+    font-size: 12.5px;
+    margin: 6px 0 4px;
+}
+
+.hsk-report h3:first-child {
+    margin-top: 0;
+}
+
+.hsk-report ul {
+    padding-left: 18px;
+}
+
+.hsk-report .warn {
+    color: var(--warning-text);
+}
+
+.rules-list code {
+    font-size: 11.5px;
+    background: var(--secondary-color);
+    padding: 0 3px;
+    border-radius: 3px;
+}

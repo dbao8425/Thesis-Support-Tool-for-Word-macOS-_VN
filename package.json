@@ -10,7 +10,9 @@
     "dev-server": "webpack serve --mode development",
     "start": "office-addin-debugging start manifest.xml",
     "stop": "office-addin-debugging stop manifest.xml",
-    "validate": "office-addin-manifest validate manifest.xml"
+    "validate": "office-addin-manifest validate manifest.xml",
+    "test:hsk": "node scripts/hsk-test.js",
+    "build:hsk-test": "node scripts/make-test-manifest.js && webpack --mode production"
   },
   "dependencies": {},
   "devDependencies": {

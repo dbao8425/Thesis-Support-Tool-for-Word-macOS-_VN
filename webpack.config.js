@@ -10,7 +10,8 @@ module.exports = async (env, options) => {
     const config = {
         devtool: "source-map",
         entry: {
-            taskpane: "./src/taskpane/taskpane.js"
+            taskpane: "./src/taskpane/taskpane.js",
+            hsk: "./src/hsk/hsk.js"
         },
         output: {
             clean: true
@@ -24,6 +25,11 @@ module.exports = async (env, options) => {
                 template: "./src/taskpane/taskpane.html",
                 chunks: ["taskpane"]
             }),
+            new HtmlWebpackPlugin({
+                filename: "hsk.html",
+                template: "./src/hsk/hsk.html",
+                chunks: ["hsk"]
+            }),
             new CopyWebpackPlugin({
                 patterns: [
                     {
@@ -33,6 +39,10 @@ module.exports = async (env, options) => {
                     {
                         from: "src/taskpane/taskpane.css",
                         to: "taskpane.css"
+                    },
+                    {
+                        from: "src/hsk/hsk.css",
+                        to: "hsk.css"
                     },
                     {
                         from: "manifest*.xml",

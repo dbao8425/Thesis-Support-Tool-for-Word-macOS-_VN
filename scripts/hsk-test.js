@@ -1,0 +1,284 @@
+/*
+ * Test cho bộ chuẩn hóa bài HSK (không cần Word).
+ *
+ *   node scripts/hsk-test.js              # chạy kiểm thử
+ *   node scripts/hsk-test.js --dump DIR   # ghi thêm các phần .docx vào DIR để xem thử
+ *
+ * Dữ liệu: docs/hsk-lesson/sample_gemini_output.md
+ */
+
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const assert = require("assert");
+const P = require("../src/hsk/mdParser");
+const B = require("../src/hsk/ooxmlBuilder");
+
+const root = path.join(__dirname, "..");
+const sample = fs.readFileSync(path.join(root, "docs/hsk-lesson/sample_gemini_output.md"), "utf8");
+const lines = sample.split(/\r?\n/);
+
+let failures = 0;
+function check(name, fn) {
+    try {
+        fn();
+        console.log("  ✓ " + name);
+    } catch (e) {
+        failures++;
+        console.log("  ✗ " + name + "\n      " + e.message);
+    }
+}
+
+const txt = (b) => P.runsText(b.runs);
+
+/* ---------------- 1. Chuyển đổi bài mẫu ---------------- */
+console.log("1. Bài mẫu sample_gemini_output.md");
+const { blocks, report } = P.parseLesson(lines);
+
+check("một tên bài Heading 1 + một dòng nghĩa Intense Quote", () => {
+    const h1 = blocks.filter(b => b.style === "Heading1");
+    assert.strictEqual(h1.length, 1);
+    assert.strictEqual(txt(h1[0]), "第一课：她请我们吃了北京烤鸭");
+    assert.strictEqual(blocks[1].style, "IntenseQuote");
+    assert.strictEqual(txt(blocks[1]), "Cô ấy mời chúng tôi ăn vịt quay Bắc Kinh");
+});
+
+check("5 tiêu đề phần (生词 课文 语法 练习 答案)", () => {
+    assert.deepStrictEqual(blocks.filter(b => b.style === "Heading2").map(txt), ["生词", "课文", "语法", "练习", "答案"]);
+});
+
+check("23 tiêu đề mục (Heading 3) như bản mẫu", () => {
+    assert.strictEqual(blocks.filter(b => b.style === "Heading3").length, 23);
+});
+
+check("14 mục từ vựng, đánh số tự động trong một danh sách", () => {
+    const words = blocks.filter(b => b.list && b.list.kind === "num" && b.list.level === 0 && b.runs[0].b && /\//.test(txt(b)) && blocks.indexOf(b) < blocks.findIndex(x => txt(x) === "课文"));
+    assert.strictEqual(words.length, 14);
+    assert.strictEqual(new Set(words.map(w => w.list.numId)).size, 1);
+    assert.strictEqual(report.words, 14);
+    assert.ok(!/^\d/.test(txt(words[9])), "không còn số gõ tay");
+    assert.strictEqual(words[0].runs[0].t, "就");
+});
+
+check("3 điểm ngữ pháp", () => assert.strictEqual(report.grammarPoints, 3));
+check("7 bài tập trong 练习", () => assert.strictEqual(report.exercises, 7));
+
+check("课文: chỉ còn phiên bản gốc, 18 dòng Hội thoại, không còn 'Phiên bản'", () => {
+    assert.strictEqual(blocks.filter(b => b.style === "Hoithoai").length, 18);
+    assert.ok(!blocks.some(b => /Phiên bản|Speaker \d/.test(txt(b))));
+    const d = blocks.find(b => b.style === "Hoithoai");
+    assert.strictEqual(d.runs[0].t, "白家月：");
+    assert.ok(d.runs[0].b && !d.runs[1].b);
+    assert.ok(!d.list);
+});
+
+check("không còn ký hiệu markdown (# > ** ` ---) trong văn bản", () => {
+    for (const b of blocks) {
+        const t = txt(b);
+        assert.ok(!/^#|^>|\*\*|`|^---/.test(t), "còn markdown: " + t.slice(0, 60));
+    }
+});
+
+check("ví dụ 生词: cấp 3, câu Trung + ngắt dòng mềm + câu Việt nghiêng, từ đang học in đậm", () => {
+    const i = blocks.findIndex(b => txt(b).startsWith("那个人就是我们的汉语老师"));
+    const b = blocks[i];
+    assert.deepStrictEqual(b.list, { kind: "bullet", numId: 1, level: 2 });
+    const br = b.runs.findIndex(r => r.br);
+    assert.ok(br > 0);
+    assert.ok(b.runs.slice(br + 1).every(r => r.i));
+    assert.ok(b.runs.some(r => r.t === "就" && r.b));
+    assert.strictEqual(blocks[i - 1].list.level, 1);
+    assert.deepStrictEqual(blocks[i - 1].runs[0], { t: "Ví dụ:", b: true, i: true });
+});
+
+check("nhãn Lượng từ: cấp 2, giá trị chữ thường cùng dòng", () => {
+    const b = blocks.find(x => txt(x).startsWith("Lượng từ:"));
+    assert.strictEqual(b.list.level, 1);
+    assert.strictEqual(txt(b), "Lượng từ: 个 (gè)");
+    assert.ok(!b.runs[b.runs.length - 1].b);
+});
+
+check("cụm từ: cấp 3, bỏ số, pinyin nghiêng", () => {
+    const b = blocks.find(x => txt(x).startsWith("让我想想"));
+    assert.strictEqual(b.list.level, 2);
+    assert.ok(b.runs.some(r => r.t === "(ràng wǒ xiǎngxiang)" && r.i));
+});
+
+check("danh từ riêng: nhãn đậm + gạch đầu dòng cấp 1", () => {
+    const i = blocks.findIndex(x => txt(x).includes("Danh từ riêng trong bài"));
+    assert.strictEqual(blocks[i].style, "Normal");
+    assert.deepStrictEqual(blocks[i + 1].list, { kind: "bullet", numId: 1, level: 0 });
+});
+
+check("语法: nhãn là đoạn thường đậm nghiêng, ví dụ đánh số bắt đầu lại", () => {
+    const labels = blocks.filter(b => /^(Lý thuyết|Lưu ý|Ví dụ):$/.test(txt(b)) && b.style === "Normal");
+    assert.strictEqual(labels.length, 9);
+    labels.forEach(l => assert.ok(l.runs[0].b && l.runs[0].i && !l.list));
+    const ex = blocks.filter(b => b.list && b.list.kind === "num" && b.runs.some(r => r.br) && !/^A: |^Lỗi sai/.test(txt(b)) && blocks.indexOf(b) > blocks.findIndex(x => txt(x) === "语法") && blocks.indexOf(b) < blocks.findIndex(x => txt(x) === "练习"));
+    assert.strictEqual(ex.length, 15);
+    assert.strictEqual(new Set(ex.map(e => e.list.numId)).size, 3);
+});
+
+check("语法 Lưu ý: dòng thụt '   - ' là gạch đầu dòng cấp 2 dưới mục số", () => {
+    const i = blocks.findIndex(b => txt(b).startsWith("Vị trí của tân ngữ"));
+    assert.strictEqual(blocks[i].list.kind, "num");
+    assert.deepStrictEqual(blocks[i + 1].list, { kind: "bullet", numId: 1, level: 1 });
+    assert.deepStrictEqual(blocks[i + 2].list, { kind: "bullet", numId: 1, level: 1 });
+});
+
+check("语法 Lý thuyết: gạch đầu dòng cấp 1, Công thức là đoạn thường", () => {
+    const f = blocks.find(b => txt(b).startsWith("Công thức:"));
+    assert.strictEqual(f.style, "Normal");
+    const k = blocks.find(b => txt(b).startsWith("Khẳng định:"));
+    assert.deepStrictEqual(k.list, { kind: "bullet", numId: 1, level: 0 });
+});
+
+check("练习: mỗi Heading 3 có danh sách riêng, dòng thụt nối cùng mục", () => {
+    const i = blocks.findIndex(b => txt(b).startsWith("练习 D.2.1"));
+    const items = [];
+    for (let j = i + 1; blocks[j].style !== "Heading3"; j++) items.push(blocks[j]);
+    assert.strictEqual(items.length, 5);
+    assert.strictEqual(new Set(items.map(x => x.list.numId)).size, 1);
+    assert.strictEqual(txt(items[0]), "A: 听说小王去医院了，他生病了（ ）？\nB: 对，他发烧了，今天不能来上课。\nA. 呢　　B. 吧　　C. 了　　D. 的");
+    const prev = blocks.slice(0, i).reverse().find(b => b.list && b.list.kind === "num");
+    assert.notStrictEqual(prev.list.numId, items[0].list.numId);
+});
+
+check("口语练习: danh sách đánh số", () => {
+    const b = blocks.find(x => txt(x).startsWith("白家月和安妮是来北京做什么的"));
+    assert.strictEqual(b.list.kind, "num");
+});
+
+check("không có cặp ví dụ bị lẻ trong bài mẫu", () => assert.deepStrictEqual(report.oddPairs, []));
+
+check("giữ nguyên chữ: toàn bộ chữ Hán của output có trong markdown gốc", () => {
+    const strip = (s) => s.replace(/[\s*`>#\-]/g, "");
+    const src = strip(sample);
+    for (const b of blocks) {
+        for (const seg of txt(b).split("\n")) {
+            const s = strip(seg);
+            if (s) assert.ok(src.includes(s), "chữ bị đổi: " + seg.slice(0, 60));
+        }
+    }
+});
+
+/* ---------------- 2. Tên bài bị lặp ---------------- */
+console.log("2. Tên bài lặp lại trước ## 语法");
+{
+    const dup = lines.slice();
+    const at = dup.findIndex(l => l.startsWith("## 语法"));
+    dup.splice(at, 0, "# 第一课：她请我们吃了北京烤鸭", "Cô ấy mời chúng tôi ăn vịt quay Bắc Kinh", "");
+    const r = P.parseLesson(dup);
+    check("chỉ còn một tên bài, dòng nghĩa lặp cũng bị xóa", () => {
+        assert.strictEqual(r.blocks.filter(b => b.style === "Heading1").length, 1);
+        assert.strictEqual(r.blocks.filter(b => b.style === "IntenseQuote").length, 1);
+        assert.strictEqual(r.report.duplicateTitlesRemoved, 1);
+    });
+    const regions = P.findRegions(dup.map(t => ({ text: t, isHeading1: false })));
+    check("tên bài lặp không tách bài thành hai vùng", () => assert.strictEqual(regions.regions.length, 1));
+}
+
+/* ---------------- 3. Xác định vùng bài ---------------- */
+console.log("3. Xác định vùng bài trong tài liệu");
+{
+    const normalized = [
+        { text: "第一课：她请我们吃了北京烤鸭", isHeading1: true },
+        { text: "Cô ấy mời chúng tôi ăn vịt quay Bắc Kinh", isHeading1: false },
+        { text: "生词", isHeading1: false }
+    ];
+    check("chỉ có bài đã chuẩn hóa → không có vùng nào", () => {
+        const r = P.findRegions(normalized);
+        assert.strictEqual(r.regions.length, 0);
+        assert.strictEqual(r.orphan, false);
+    });
+    check("bài đã chuẩn hóa ở trên + bài markdown mới ở dưới → chỉ xử lý bài mới", () => {
+        const paras = normalized.concat(lines.map(t => ({ text: t, isHeading1: false })));
+        const r = P.findRegions(paras);
+        assert.strictEqual(r.regions.length, 1);
+        assert.strictEqual(r.regions[0].start, normalized.length);
+        assert.strictEqual(r.regions[0].kind, "titled");
+    });
+    check("hai bài markdown → hai vùng", () => {
+        const second = lines.map(l => l.replace("第一课：她请我们吃了北京烤鸭", "第二课：测试"));
+        const paras = lines.concat(second).map(t => ({ text: t, isHeading1: false }));
+        const r = P.findRegions(paras);
+        assert.strictEqual(r.regions.length, 2);
+        assert.strictEqual(r.regions[1].start, lines.length);
+    });
+    check("dán riêng phần 课文 dưới bài đã chuẩn hóa → vùng tiếp nối", () => {
+        const part = ["", "## 课文", "### 课文一：x", "> **A：** 你好"];
+        const r = P.findRegions(normalized.concat(part.map(t => ({ text: t, isHeading1: false }))));
+        assert.strictEqual(r.regions.length, 1);
+        assert.strictEqual(r.regions[0].kind, "continuation");
+        assert.strictEqual(r.regions[0].start, normalized.length + 1);
+    });
+    check("markdown không có tên bài và không có bài nào ở trên → báo thiếu tên bài", () => {
+        const r = P.findRegions(["## 课文", "> x"].map(t => ({ text: t, isHeading1: false })));
+        assert.strictEqual(r.regions.length, 0);
+        assert.strictEqual(r.orphan, true);
+    });
+    check("chạy lại trên kết quả đã chuẩn hóa → không còn bài nào để xử lý", () => {
+        const after = blocks.map(b => ({ text: txt(b).replace(/\n/g, "\u000b"), isHeading1: b.style === "Heading1" }));
+        const r = P.findRegions(after);
+        assert.strictEqual(r.regions.length, 0);
+        assert.strictEqual(r.orphan, false);
+        assert.ok(!after.some(p => P.looksLikeMarkdown(p.text)), "kết quả không bị coi là markdown");
+    });
+}
+
+/* ---------------- 4. Trường hợp đặc biệt ---------------- */
+console.log("4. Trường hợp đặc biệt");
+check("cặp ví dụ bị lẻ: vẫn tạo mục, để trống dòng dịch, ghi lại vị trí", () => {
+    const r = P.parseLesson([
+        "# 第九课：测试", "Thử", "## 生词",
+        "**1. 就 /jiù/ - phó từ**", "* **Ví dụ:**",
+        "> 1. 我就来。", "> 2. 他就是老师。", "> Anh ấy chính là thầy giáo."
+    ]);
+    assert.strictEqual(r.report.oddPairs.length, 1);
+    assert.ok(/ví dụ 1/.test(r.report.oddPairs[0]));
+    const first = r.blocks.find(b => txt(b).startsWith("我就来"));
+    assert.ok(first.runs[first.runs.length - 1].br);
+});
+check("số thứ tự ≥ 10 và nhãn sát danh sách vẫn đúng cấp", () => {
+    const r = P.parseLesson([
+        "# 第九课：测试", "## 生词",
+        "**10. 那 /nà/ - liên từ**", "* **Các khung câu hay dùng:**", "> 1. ……，那好吧 *(nà hǎo ba)*: vậy cũng được",
+        "**11. 懂 /dǒng/ - động từ**", "* **Ví dụ:**", "> 1. 我懂了。", "> Tôi hiểu rồi.",
+        "* **Lượng từ:** 个 (gè)"
+    ]);
+    const words = r.blocks.filter(b => b.list && b.list.kind === "num");
+    assert.strictEqual(words.length, 2);
+    const lt = r.blocks.find(b => txt(b).startsWith("Lượng từ"));
+    assert.strictEqual(lt.list.level, 1);
+});
+check("không đổi dấu câu tiếng Trung và khoảng trắng toàn góc", () => {
+    const r = P.parseLesson(["# 第九课：测试", "## 练习", "### 练习 1", "1. 他（ ）？", "   A. 呢　　B. 吧"]);
+    assert.strictEqual(txt(r.blocks[r.blocks.length - 1]), "他（ ）？\nA. 呢　　B. 吧");
+});
+
+/* ---------------- 5. OOXML ---------------- */
+console.log("5. OOXML");
+const pkg = B.buildPackage(blocks, { eastAsiaFont: "KaiTi" });
+check("gói OOXML có styles, numbering, không có đường kẻ ngang", () => {
+    assert.ok(pkg.includes('pkg:name="/word/styles.xml"'));
+    assert.ok(pkg.includes('pkg:name="/word/numbering.xml"'));
+    const doc = pkg.match(/<w:body>[\s\S]*<\/w:body>/)[0];
+    assert.ok(!/w:pBdr|<w:pict|w:hr/.test(doc));
+    assert.ok(!/<w:(rFonts|sz|color|jc|spacing|ind)\b/.test(doc), "không định dạng thủ công trong nội dung");
+});
+
+if (process.argv.includes("--dump")) {
+    const dir = process.argv[process.argv.indexOf("--dump") + 1];
+    const parts = B.buildDocxParts(blocks, { eastAsiaFont: process.env.EA_FONT || "KaiTi" });
+    for (const [name, data] of Object.entries(parts)) {
+        const f = path.join(dir, name);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, data);
+    }
+    fs.writeFileSync(path.join(dir, "..", "package.xml"), pkg);
+    console.log("Đã ghi các phần .docx vào " + dir);
+}
+
+console.log(failures ? `\n${failures} kiểm thử lỗi` : "\nTất cả kiểm thử đều đạt");
+process.exit(failures ? 1 : 0);
