@@ -1,6 +1,6 @@
 # Bàn giao: tính năng "Soạn bài HSK"
 
-Tài liệu này dành cho AI agent tiếp nhận (Antigravity hoặc agent khác). Cập nhật ngày 16/12/2026.
+Tài liệu này dành cho AI agent tiếp nhận (Antigravity hoặc agent khác). Cập nhật ngày 17/12/2026.
 
 ## 1. Tính năng làm gì
 
@@ -19,10 +19,10 @@ Người dùng học giáo trình 《新HSK教程》. Mỗi bài, họ cho Gemin
 | Bản thử | `gh-pages/hsk-test/` cùng `manifest-hsk-test.xml` (Id riêng, tab "Duy Bảo (thử)"). Có thể xóa khi không cần nữa |
 | Test Node | `npm run test:hsk`: 31/31 đạt |
 | So với bản mẫu | Đã render bằng LibreOffice. Hai bản đều 11 trang, bố cục khớp |
-| **Chạy trong Word thật** | **Chưa kiểm thử.** Mới chỉ chạy với Office.js giả lập |
-| PR #2 | Đang mở: `Cai_Dat_Mac.command` (cài manifest một bước) và hướng dẫn trong README. Chưa chạy thử trên Mac |
+| Chạy trong Word thật | **Đã chạy ổn** trên Word cho Mac (người dùng xác nhận ngày 17/12/2026) |
+| PR #2 | Đang mở: `Cai_Dat_Mac.command` (cài manifest một bước), hướng dẫn trong README và tài liệu này. Script chưa được chạy thử trên Mac |
 
-Việc cần làm trước tiên là chạy trong Word thật trên Mac theo mục 6, rồi sửa những gì lệch.
+Tính năng đã dùng được. Việc còn lại ở mục 6 chủ yếu là dọn dẹp và theo dõi các trường hợp đặc biệt.
 
 ## 3. Kiến trúc
 
@@ -116,19 +116,13 @@ Những điều cần biết:
 
 ## 6. Việc còn lại
 
-1. **Kiểm thử trong Word thật trên Mac** theo mục 8 của đặc tả:
-   - Dán sample rồi chuẩn hóa. So với bản mẫu: 14 từ, 3 điểm ngữ pháp, đánh số đúng trong từng bài tập, chỉ còn phiên bản gốc, không có đường kẻ.
-   - Thêm một bản sao dòng tên bài trước `## 语法`. Kết quả phải chỉ còn một tên bài.
-   - Chạy hai lần liên tiếp. Lần hai phải báo không còn bài để xử lý.
-   - Để một bài đã chuẩn hóa ở trên và dán bài mới ở dưới. Chỉ bài mới được xử lý.
-2. Các điểm cần quan sát kỹ:
-   - Có còn đoạn trống thừa sau khi chèn không.
-   - Số có bắt đầu lại từ 1 dưới mỗi Heading 3 sau khi chèn vào tài liệu thật không. Word có thể gộp danh sách.
-   - Chữ Hán có đúng font không.
-   - Heading 1, 2, 3 có đổi đúng màu và cỡ không, trong trường hợp tài liệu đã có sẵn các kiểu này.
-   - Undo hoạt động thế nào.
-3. Review và merge PR #2, rồi chạy thử `Cai_Dat_Mac.command` trên Mac.
-4. Tùy chọn: xóa `gh-pages/hsk-test/` và `manifest-hsk-test.xml` khi không còn cần.
+1. Review và merge PR #2, rồi chạy thử `Cai_Dat_Mac.command` trên Mac.
+2. Tùy chọn: xóa `gh-pages/hsk-test/` và `manifest-hsk-test.xml` vì không cần nữa.
+3. Khi gặp output Gemini có định dạng khác với sample, thêm một ca vào `scripts/hsk-test.js` trước khi sửa parser. Các điểm nên theo dõi khi dùng thật:
+   - Đoạn trống thừa sau khi chèn.
+   - Đánh số có bắt đầu lại đúng từ 1 dưới mỗi Heading 3 trong tài liệu dài nhiều bài.
+   - Font chữ Hán.
+   - Số bước Undo.
 
 ## 7. Khác với reference_lesson.docx (người dùng đã duyệt hoặc đã biết)
 

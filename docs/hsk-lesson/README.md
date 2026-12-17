@@ -1,12 +1,14 @@
 # Soạn bài HSK
 
-Nút **Soạn bài HSK** trên tab **Duy Bảo** mở bảng chuẩn hóa bài học. Bảng này chuyển markdown thô của Gemini (đã dán vào Word bằng Cmd+V) thành bài học trình bày theo mẫu 学习资料.
+Nút **Soạn bài HSK** trên tab **Duy Bảo** mở bảng chuẩn hóa bài học. Tính năng đã chạy ổn trong Word cho Mac (17/12/2026). Bảng này chuyển markdown thô của Gemini (đã dán vào Word bằng Cmd+V) thành bài học trình bày theo mẫu 学习资料.
 
 ## Cách dùng
 
 1. Trong Google AI Studio, bấm biểu tượng sao chép của câu trả lời, rồi dán vào Word bằng **Cmd+V**.
 2. Bấm **Soạn bài HSK** → **Chuẩn hóa bài học**. Không cần bôi đen.
 3. Nếu chưa ưng kết quả, bấm **Cmd+Z** để hoàn tác.
+
+Hướng dẫn chi tiết cho người tiếp nhận: [HANDOFF.md](HANDOFF.md).
 
 ## Mã nguồn
 
