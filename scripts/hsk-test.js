@@ -14,6 +14,7 @@ const path = require("path");
 const assert = require("assert");
 const P = require("../src/hsk/mdParser");
 const B = require("../src/hsk/ooxmlBuilder");
+const PdfExport = require("../src/hsk/pdfExport");
 
 const root = path.join(__dirname, "..");
 const sample = fs.readFileSync(path.join(root, "docs/hsk-lesson/sample_gemini_output.md"), "utf8");
@@ -323,6 +324,63 @@ check("lọc đúng vùng bài và vùng tiếp nối theo số hiệu", () => {
     assert.strictEqual(res1and5.matched[0].kind, "continuation");
     assert.deepStrictEqual(res1and5.missing, [5]);
     assert.deepStrictEqual(res1and5.available, [1, 2, 3]);
+});
+
+/* ---------------- 7. Xuất PDF (Heading 1 / Heading 2) ---------------- */
+console.log("7. Xuất PDF (Heading 1 / Heading 2)");
+check("quét cấu trúc bài (Heading 1) và các phần (Heading 2)", () => {
+    const paras = [
+        { text: "第一课：测试", styleBuiltIn: "Heading1" },
+        { text: "Nghĩa bài 1", styleBuiltIn: "IntenseQuote" },
+        { text: "生词", styleBuiltIn: "Heading2" },
+        { text: "就 /jiù/", styleBuiltIn: "ListParagraph" },
+        { text: "课文", styleBuiltIn: "Heading2" },
+        { text: "白家月：你好", styleBuiltIn: "Normal" },
+        { text: "第二课：测试二", styleBuiltIn: "Heading1" },
+        { text: "语法", styleBuiltIn: "Heading2" },
+        { text: "Nội dung ngữ pháp", styleBuiltIn: "Normal" }
+    ];
+    const { lessons } = PdfExport.scanDocumentStructure(paras);
+    assert.strictEqual(lessons.length, 2);
+    assert.strictEqual(lessons[0].title, "第一课：测试");
+    assert.strictEqual(lessons[0].headerEnd, 1);
+    assert.deepStrictEqual(lessons[0].sections.map(s => s.title), ["生词", "课文"]);
+    assert.strictEqual(lessons[0].sections[0].start, 2);
+    assert.strictEqual(lessons[0].sections[0].end, 3);
+    assert.strictEqual(lessons[1].sections.length, 1);
+});
+
+check("đọc OOXML giữ đậm/nghiêng/ngắt dòng mềm và dựng HTML A4 GoodNotes", () => {
+    const ooxml = `<w:body><w:p><w:pPr><w:pStyle w:val="ListParagraph"/></w:pPr>` +
+        `<w:r><w:rPr><w:b/></w:rPr><w:t>就</w:t></w:r>` +
+        `<w:r><w:t> /jiù/</w:t><w:br/></w:r>` +
+        `<w:r><w:rPr><w:i/></w:rPr><w:t>Nghĩa tiếng Việt</w:t></w:r></w:p></w:body>`;
+    const parsed = PdfExport.parseOoxmlParagraphs(ooxml);
+    assert.strictEqual(parsed.length, 1);
+    const itemHtml = PdfExport.renderParagraphHtml(
+        { text: "就 /jiù/\nNghĩa tiếng Việt", styleBuiltIn: "ListParagraph", isListItem: true, listLevel: 0, listString: "1." },
+        parsed[0]
+    );
+    assert.ok(itemHtml.includes("<strong>就</strong>"));
+    assert.ok(itemHtml.includes("<br>"));
+    assert.ok(itemHtml.includes("<em>Nghĩa tiếng Việt</em>"));
+    assert.ok(itemHtml.includes("1."));
+
+    const html = PdfExport.buildPrintHtml({
+        title: "第一课：测试",
+        headerHtmls: ['<h1 class="hsk-h1">第一课：测试</h1>'],
+        sections: [
+            { title: "生词", htmls: ['<h2 class="hsk-h2">生词</h2>', itemHtml] },
+            { title: "课文", htmls: ['<h2 class="hsk-h2">课文</h2>'] }
+        ],
+        options: { fontSizePt: 14, wideLineSpacing: true, pageBreakPerSection: true, includeLessonTitle: false }
+    });
+    assert.ok(html.includes("size: A4 portrait"));
+    assert.ok(html.includes("font-size: 14pt"));
+    assert.ok(html.includes("line-height: 1.85"));
+    assert.ok(html.includes('class="hsk-section page-break"'));
+    assert.ok(!html.includes('<header class="hsk-lesson-header">'), "không kèm tiêu đề bài khi includeLessonTitle=false");
+    assert.strictEqual(PdfExport.buildPdfFilename("第一课：她请我们吃了北京烤鸭", ["生词", "课文"]), "第一课_生词_课文.pdf");
 });
 
 if (process.argv.includes("--dump")) {

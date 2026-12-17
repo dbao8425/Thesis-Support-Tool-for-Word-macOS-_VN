@@ -43,6 +43,65 @@
             <div id="hsk-report" class="hsk-report" style="display: none;"></div>
         </main>
 
+        <section class="config-card pdf-card">
+            <div class="config-header">
+                <span class="config-title">Xuất PDF (GoodNotes iPad)</span>
+                <button id="btn-pdf-scan" type="button" class="btn-mini" title="Quét lại danh sách bài và phần trong tài liệu">🔄 Quét bài</button>
+            </div>
+
+            <div class="pdf-field">
+                <label class="config-label" for="pdf-lesson-select">Chọn bài</label>
+                <select id="pdf-lesson-select" class="pdf-select" disabled>
+                    <option value="">Đang quét tài liệu…</option>
+                </select>
+            </div>
+
+            <div class="pdf-field">
+                <div class="pdf-section-header">
+                    <label class="config-label">Chọn phần (Heading 2)</label>
+                    <button id="btn-pdf-toggle-all" type="button" class="btn-link" disabled>Chọn tất cả</button>
+                </div>
+                <div id="pdf-sections-list" class="pdf-sections-list">
+                    <span class="pdf-empty">Bấm "Quét bài" để nạp danh sách phần.</span>
+                </div>
+            </div>
+
+            <div class="config-row">
+                <label class="config-label" for="pdf-font-size">Cỡ chữ (A4)</label>
+                <div class="stepper-box">
+                    <button id="btn-pdf-font-dec" type="button" class="btn-step" aria-label="Giảm cỡ chữ">−</button>
+                    <input id="pdf-font-size" class="input-font-size" type="number" min="12" max="18" step="0.5" value="14">
+                    <span class="unit-text">pt</span>
+                    <button id="btn-pdf-font-inc" type="button" class="btn-step" aria-label="Tăng cỡ chữ">+</button>
+                </div>
+            </div>
+
+            <div class="pdf-options">
+                <label class="pdf-check">
+                    <input id="pdf-opt-wide" type="checkbox" checked>
+                    <span>Giãn dòng rộng (ghi chú Apple Pencil)</span>
+                </label>
+                <label class="pdf-check">
+                    <input id="pdf-opt-pagebreak" type="checkbox" checked>
+                    <span>Ngắt trang mới cho mỗi phần (Heading 2)</span>
+                </label>
+                <label class="pdf-check">
+                    <input id="pdf-opt-title" type="checkbox">
+                    <span>Kèm tiêu đề bài ở đầu file</span>
+                </label>
+            </div>
+
+            <button id="btn-pdf-export" class="btn btn-secondary pdf-export-btn" disabled>
+                <span class="btn-icon">📄</span>
+                <span class="btn-text">Xuất PDF (A4)</span>
+            </button>
+
+            <div id="pdf-status-box" class="status-box" style="display: none;">
+                <span id="pdf-status-icon" class="status-icon"></span>
+                <span id="pdf-status-message" class="status-message"></span>
+            </div>
+        </section>
+
         <section class="rules-card">
             <h2 class="rules-title">Cách dùng:</h2>
             <ul class="rules-list">

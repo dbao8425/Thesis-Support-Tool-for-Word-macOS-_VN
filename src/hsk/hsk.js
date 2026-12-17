@@ -7,6 +7,12 @@
 
 const Parser = require("./mdParser");
 const Builder = require("./ooxmlBuilder");
+const PdfExport = require("./pdfExport");
+
+const PDF_HELPER_ENDPOINTS = [
+    "https://localhost:18426",
+    "http://127.0.0.1:18425"
+];
 
 const MSG_NO_TITLE = "Không tìm thấy tên bài (# 第…课). Hãy kiểm tra lại output của lệnh 词语.";
 const MSG_NO_MARKDOWN = "Không tìm thấy markdown. Hãy dùng biểu tượng sao chép của AI Studio rồi dán lại.";
@@ -27,6 +33,8 @@ Office.onReady((info) => {
                 }
             });
         }
+        initPdfExportUi();
+        scanLessonsForPdf({ silent: true });
     } else {
         showStatus("Trang này chỉ chạy trong Microsoft Word.", "warning");
     }
@@ -353,6 +361,7 @@ async function normalizeLessons() {
             showStatus(`Đã chuẩn hóa ${jobs.length} bài học.`, "success");
             showReport(renderReport(jobs, notes));
         });
+        scanLessonsForPdf({ silent: true });
     } catch (error) {
         console.error(error);
         showStatus("Lỗi: " + (error.message || error), "error");
@@ -385,6 +394,329 @@ function renderReport(jobs, notes) {
         html += `</ul>`;
     }
     return html;
+}
+
+/* ---------------------------------------------------------------- *
+ * Xuất PDF các phần Heading 2 cho GoodNotes iPad (qua macOS Helper)
+ * ---------------------------------------------------------------- */
+
+let pdfLessonsCache = [];
+
+function showPdfStatus(message, type = "info") {
+    const box = document.getElementById("pdf-status-box");
+    if (!box) return;
+    if (!message) {
+        box.style.display = "none";
+        return;
+    }
+    const icons = { info: "⏳", success: "✅", warning: "⚠️", error: "❌" };
+    box.className = `status-box ${type}`;
+    document.getElementById("pdf-status-icon").textContent = icons[type] || "ℹ️";
+    document.getElementById("pdf-status-message").textContent = message;
+    box.style.display = "flex";
+}
+
+function setPdfBusy(busy) {
+    const ids = ["btn-pdf-scan", "pdf-lesson-select", "btn-pdf-toggle-all", "btn-pdf-export", "pdf-font-size", "btn-pdf-font-dec", "btn-pdf-font-inc"];
+    for (const id of ids) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = busy;
+    }
+    if (!busy) updatePdfExportButtonState();
+}
+
+function getPdfFontSize() {
+    const input = document.getElementById("pdf-font-size");
+    const v = parseFloat(input ? input.value : "14");
+    if (isNaN(v)) return 14;
+    return Math.max(12, Math.min(18, Math.round(v * 2) / 2));
+}
+
+function setPdfFontSize(val) {
+    const input = document.getElementById("pdf-font-size");
+    if (!input) return;
+    const clamped = Math.max(12, Math.min(18, Math.round(val * 2) / 2));
+    input.value = String(clamped);
+}
+
+function initPdfExportUi() {
+    const btnScan = document.getElementById("btn-pdf-scan");
+    const lessonSelect = document.getElementById("pdf-lesson-select");
+    const btnToggleAll = document.getElementById("btn-pdf-toggle-all");
+    const btnExport = document.getElementById("btn-pdf-export");
+    const btnDec = document.getElementById("btn-pdf-font-dec");
+    const btnInc = document.getElementById("btn-pdf-font-inc");
+    const fontInput = document.getElementById("pdf-font-size");
+
+    if (btnScan) btnScan.onclick = () => scanLessonsForPdf({ silent: false });
+    if (lessonSelect) lessonSelect.onchange = () => renderPdfSectionsForLesson(Number(lessonSelect.value));
+    if (btnToggleAll) {
+        btnToggleAll.onclick = () => {
+            const boxes = Array.from(document.querySelectorAll("#pdf-sections-list input[type=checkbox]"));
+            const allChecked = boxes.length > 0 && boxes.every((b) => b.checked);
+            boxes.forEach((b) => { b.checked = !allChecked; });
+            updatePdfExportButtonState();
+        };
+    }
+    if (btnExport) btnExport.onclick = exportSelectedPdf;
+    if (btnDec) btnDec.onclick = () => setPdfFontSize(getPdfFontSize() - 0.5);
+    if (btnInc) btnInc.onclick = () => setPdfFontSize(getPdfFontSize() + 0.5);
+    if (fontInput) fontInput.onchange = () => setPdfFontSize(getPdfFontSize());
+}
+
+function updatePdfExportButtonState() {
+    const boxes = Array.from(document.querySelectorAll("#pdf-sections-list input[type=checkbox]"));
+    const checkedCount = boxes.filter((b) => b.checked).length;
+    const btnExport = document.getElementById("btn-pdf-export");
+    const btnToggleAll = document.getElementById("btn-pdf-toggle-all");
+    if (btnExport) btnExport.disabled = checkedCount === 0;
+    if (btnToggleAll) {
+        btnToggleAll.disabled = boxes.length === 0;
+        btnToggleAll.textContent = (boxes.length > 0 && checkedCount === boxes.length) ? "Bỏ chọn" : "Chọn tất cả";
+    }
+}
+
+function renderPdfSectionsForLesson(lessonIdx) {
+    const listEl = document.getElementById("pdf-sections-list");
+    if (!listEl) return;
+    const lesson = pdfLessonsCache[lessonIdx];
+    listEl.innerHTML = "";
+    if (!lesson || !lesson.sections.length) {
+        listEl.innerHTML = `<span class="pdf-empty">Bài này chưa có mục Heading 2 nào.</span>`;
+        updatePdfExportButtonState();
+        return;
+    }
+    for (const sec of lesson.sections) {
+        const label = document.createElement("label");
+        label.className = "pdf-sec-chip";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = String(sec.index);
+        cb.checked = true;
+        cb.onchange = updatePdfExportButtonState;
+        const span = document.createElement("span");
+        span.textContent = sec.title;
+        label.appendChild(cb);
+        label.appendChild(span);
+        listEl.appendChild(label);
+    }
+    updatePdfExportButtonState();
+}
+
+async function scanLessonsForPdf({ silent = false } = {}) {
+    const selectEl = document.getElementById("pdf-lesson-select");
+    const listEl = document.getElementById("pdf-sections-list");
+    if (!selectEl || !listEl) return;
+
+    if (!silent) showPdfStatus("Đang quét danh sách bài…", "info");
+    try {
+        await Word.run(async (context) => {
+            const paras = context.document.body.paragraphs;
+            paras.load("items/text,items/styleBuiltIn,items/tableNestingLevel");
+            await context.sync();
+
+            const info = paras.items.map((p) => ({
+                text: p.text || "",
+                styleBuiltIn: p.styleBuiltIn || "",
+                inTable: (p.tableNestingLevel || 0) > 0
+            }));
+            const { lessons } = PdfExport.scanDocumentStructure(info);
+            pdfLessonsCache = lessons;
+
+            const prevTitle = selectEl.selectedOptions && selectEl.selectedOptions[0]
+                ? selectEl.selectedOptions[0].dataset.title
+                : null;
+
+            selectEl.innerHTML = "";
+            if (!lessons.length) {
+                selectEl.disabled = true;
+                const opt = document.createElement("option");
+                opt.value = "";
+                opt.textContent = "Chưa có bài đã chuẩn hóa (Heading 1 / 2)";
+                selectEl.appendChild(opt);
+                listEl.innerHTML = `<span class="pdf-empty">Hãy chuẩn hóa bài học trước rồi bấm Quét bài.</span>`;
+                updatePdfExportButtonState();
+                if (!silent) showPdfStatus("Chưa tìm thấy mục Heading 1 / Heading 2 nào trong tài liệu.", "warning");
+                return;
+            }
+
+            selectEl.disabled = false;
+            let chosenIdx = 0;
+            lessons.forEach((l, idx) => {
+                const opt = document.createElement("option");
+                opt.value = String(idx);
+                opt.dataset.title = l.title;
+                opt.textContent = `${l.title} (${l.sections.length} phần)`;
+                selectEl.appendChild(opt);
+                if (prevTitle && l.title === prevTitle) chosenIdx = idx;
+            });
+            selectEl.value = String(chosenIdx);
+            renderPdfSectionsForLesson(chosenIdx);
+            if (!silent) showPdfStatus(`Đã tìm thấy ${lessons.length} bài học.`, "success");
+        });
+    } catch (err) {
+        console.error(err);
+        if (!silent) showPdfStatus("Lỗi khi quét bài: " + (err.message || err), "error");
+    }
+}
+
+async function postToPdfHelper(payload) {
+    let lastError = null;
+    for (const base of PDF_HELPER_ENDPOINTS) {
+        try {
+            const res = await fetch(`${base}/export-pdf`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                throw new Error(data.error || `HTTP ${res.status}`);
+            }
+            return data;
+        } catch (err) {
+            lastError = err;
+        }
+    }
+    throw lastError || new Error("Không kết nối được tới dịch vụ xuất PDF cục bộ.");
+}
+
+async function exportSelectedPdf() {
+    const selectEl = document.getElementById("pdf-lesson-select");
+    const lessonIdx = Number(selectEl ? selectEl.value : -1);
+    const cachedLesson = pdfLessonsCache[lessonIdx];
+    if (!cachedLesson) {
+        showPdfStatus("Hãy bấm Quét bài và chọn một bài học trước.", "warning");
+        return;
+    }
+
+    const selectedSecIndices = Array.from(document.querySelectorAll("#pdf-sections-list input[type=checkbox]:checked"))
+        .map((cb) => Number(cb.value));
+    if (!selectedSecIndices.length) {
+        showPdfStatus("Hãy chọn ít nhất 1 phần (Heading 2) để xuất PDF.", "warning");
+        return;
+    }
+
+    const selectedSecTitles = selectedSecIndices
+        .map((i) => cachedLesson.sections[i] && cachedLesson.sections[i].title)
+        .filter(Boolean);
+
+    const options = {
+        fontSizePt: getPdfFontSize(),
+        wideLineSpacing: !!(document.getElementById("pdf-opt-wide") && document.getElementById("pdf-opt-wide").checked),
+        pageBreakPerSection: !!(document.getElementById("pdf-opt-pagebreak") && document.getElementById("pdf-opt-pagebreak").checked),
+        includeLessonTitle: !!(document.getElementById("pdf-opt-title") && document.getElementById("pdf-opt-title").checked)
+    };
+
+    setPdfBusy(true);
+    showPdfStatus("Đang trích xuất nội dung từ Word…", "info");
+
+    try {
+        let html = "";
+        let filename = "";
+
+        await Word.run(async (context) => {
+            const paras = context.document.body.paragraphs;
+            paras.load("items/text,items/styleBuiltIn,items/style,items/isListItem,items/tableNestingLevel");
+            await context.sync();
+
+            const info = paras.items.map((p) => ({
+                text: p.text || "",
+                styleBuiltIn: p.styleBuiltIn || "",
+                style: p.style || "",
+                isListItem: !!p.isListItem,
+                inTable: (p.tableNestingLevel || 0) > 0
+            }));
+
+            const { lessons } = PdfExport.scanDocumentStructure(info);
+            const lesson = lessons.find((l) => l.title === cachedLesson.title) || lessons[lessonIdx];
+            if (!lesson) {
+                throw new Error("Không tìm thấy bài đã chọn. Hãy bấm Quét bài lại.");
+            }
+
+            const targetSections = selectedSecTitles
+                .map((t, idx) => lesson.sections.find((s) => s.title === t) || lesson.sections[selectedSecIndices[idx]])
+                .filter(Boolean);
+            if (!targetSections.length) {
+                throw new Error("Không tìm thấy các phần Heading 2 đã chọn. Hãy bấm Quét bài lại.");
+            }
+
+            // Gom các dải đoạn cần đọc: tiêu đề bài (nếu chọn) + các phần Heading 2
+            const slices = [];
+            if (options.includeLessonTitle && lesson.headerEnd >= lesson.start) {
+                slices.push({ kind: "header", title: lesson.title, start: lesson.start, end: lesson.headerEnd });
+            }
+            for (const sec of targetSections) {
+                slices.push({ kind: "section", title: sec.title, start: sec.start, end: sec.end });
+            }
+
+            // Nạp OOXML cho từng dải + thông tin listItem cho các đoạn danh sách
+            const listItems = new Map();
+            const ooxmlReqs = slices.map((sl) => {
+                for (let i = sl.start; i <= sl.end; i++) {
+                    if (!info[i].inTable && info[i].isListItem && !listItems.has(i)) {
+                        const li = paras.items[i].listItemOrNullObject;
+                        li.load("level,listString");
+                        listItems.set(i, li);
+                    }
+                }
+                const range = paras.items[sl.start].getRange("Whole").expandTo(paras.items[sl.end].getRange("Whole"));
+                return { sl, ooxml: range.getOoxml() };
+            });
+            await context.sync();
+
+            let headerHtmls = [];
+            const sectionsOut = [];
+
+            for (const { sl, ooxml } of ooxmlReqs) {
+                const parsedParas = PdfExport.parseOoxmlParagraphs(ooxml.value);
+                const htmls = [];
+                let xmlCursor = 0;
+                for (let i = sl.start; i <= sl.end; i++) {
+                    if (info[i].inTable) continue;
+                    const ooxmlP = parsedParas[xmlCursor++] || null;
+                    const li = listItems.get(i);
+                    const meta = {
+                        text: info[i].text,
+                        styleBuiltIn: info[i].styleBuiltIn,
+                        style: info[i].style,
+                        isListItem: info[i].isListItem,
+                        listLevel: (li && !li.isNullObject) ? li.level : 0,
+                        listString: (li && !li.isNullObject) ? li.listString : "•"
+                    };
+                    const h = PdfExport.renderParagraphHtml(meta, ooxmlP);
+                    if (h) htmls.push(h);
+                }
+                if (sl.kind === "header") {
+                    headerHtmls = htmls;
+                } else {
+                    sectionsOut.push({ title: sl.title, htmls });
+                }
+            }
+
+            filename = PdfExport.buildPdfFilename(lesson.title, targetSections.map((s) => s.title));
+            html = PdfExport.buildPrintHtml({
+                title: lesson.title,
+                headerHtmls,
+                sections: sectionsOut,
+                options
+            });
+        });
+
+        showPdfStatus("Đang tạo file PDF A4…", "info");
+        const result = await postToPdfHelper({ html, filename, revealInFinder: true });
+        showPdfStatus(`Đã xuất PDF: ${result.displayPath || result.filename}`, "success");
+    } catch (err) {
+        console.error(err);
+        const msg = String(err && err.message || err);
+        if (/Failed to fetch|Load failed|NetworkError|Không kết nối/i.test(msg)) {
+            showPdfStatus("Chưa chạy helper xuất PDF trên Mac. Chạy tools/pdf-helper/install-launchd.sh để bật dịch vụ nền.", "error");
+        } else {
+            showPdfStatus("Lỗi xuất PDF: " + msg, "error");
+        }
+    } finally {
+        setPdfBusy(false);
+    }
 }
 
 /* ---------------------------------------------------------------- *
