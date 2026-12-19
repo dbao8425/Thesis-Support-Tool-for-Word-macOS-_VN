@@ -59,6 +59,14 @@ Add-in hoạt động hoàn toàn trên nền tảng đám mây (GitHub Pages), 
 
 ## 🍎 Hướng dẫn cài đặt trên macOS
 
+**Cách nhanh nhất:** mở Terminal, dán lệnh dưới đây rồi nhấn Enter. Lệnh tải manifest mới nhất vào Word và mở lại Word. Dùng lại lệnh này mỗi khi add-in có nút mới.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dbao8425/Thesis-Support-Tool-for-Word-macOS-_VN/main/Cai_Dat_Mac.command | bash
+```
+
+Hoặc làm thủ công:
+
 1. Mở Terminal và copy file `manifest.xml` vào thư mục add-in của Word:
    ```bash
    mkdir -p ~/Library/Containers/com.microsoft.Word/Data/Documents/wef
