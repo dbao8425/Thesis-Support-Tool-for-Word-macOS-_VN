@@ -6,6 +6,7 @@
 /* global Office, Word */
 
 const Parser = require("./mdParser");
+const WorkbookParser = require("./workbookParser");
 const Builder = require("./ooxmlBuilder");
 const PdfExport = require("./pdfExport");
 
@@ -23,22 +24,60 @@ const PAGE = { width: 595, height: 842, margin: 42.55 };
 
 Office.onReady((info) => {
     initAddinReloadListener();
+    initTabs();
     if (info.host === Office.HostType.Word) {
         document.getElementById("btn-hsk-normalize").onclick = normalizeLessons;
-        const filterInput = document.getElementById("hsk-lesson-filter");
-        if (filterInput) {
-            filterInput.addEventListener("keydown", (e) => {
-                if (e.key === "Enter" && !document.getElementById("btn-hsk-normalize").disabled) {
-                    normalizeLessons();
-                }
-            });
-        }
+        bindEnter("hsk-lesson-filter", "btn-hsk-normalize", normalizeLessons);
+
+        document.getElementById("btn-exercise-normalize").onclick = () => normalizeWorkbook("exercise");
+        bindEnter("hsk-exercise-filter", "btn-exercise-normalize", () => normalizeWorkbook("exercise"));
+
+        document.getElementById("btn-exam-normalize").onclick = () => normalizeWorkbook("exam");
+        bindEnter("hsk-exam-filter", "btn-exam-normalize", () => normalizeWorkbook("exam"));
+
         initPdfExportUi();
         scanLessonsForPdf({ silent: true });
     } else {
         showStatus("Trang này chỉ chạy trong Microsoft Word.", "warning");
     }
 });
+
+function bindEnter(inputId, btnId, handler) {
+    const input = document.getElementById(inputId);
+    const btn = document.getElementById(btnId);
+    if (!input) return;
+    input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (!btn || !btn.disabled)) {
+            handler();
+        }
+    });
+}
+
+function initTabs() {
+    const tabs = Array.from(document.querySelectorAll(".hsk-tab"));
+    const panels = {
+        lesson: document.getElementById("panel-lesson"),
+        exercise: document.getElementById("panel-exercise"),
+        exam: document.getElementById("panel-exam"),
+        pdf: document.getElementById("panel-pdf")
+    };
+    const activate = (name) => {
+        for (const t of tabs) {
+            const on = t.dataset.tab === name;
+            t.classList.toggle("active", on);
+            t.setAttribute("aria-selected", on ? "true" : "false");
+        }
+        for (const [k, el] of Object.entries(panels)) {
+            if (el) el.classList.toggle("active", k === name);
+        }
+        if (name === "pdf") {
+            scanLessonsForPdf({ silent: true });
+        }
+    };
+    for (const t of tabs) {
+        t.onclick = () => activate(t.dataset.tab);
+    }
+}
 
 /* ---------------------------------------------------------------- *
  * Giao diện
@@ -397,6 +436,199 @@ function renderReport(jobs, notes) {
 }
 
 /* ---------------------------------------------------------------- *
+ * Chuẩn hóa Bài tập (第N章 / 专题N) và Bài thi (测试N)
+ * ---------------------------------------------------------------- */
+
+function wbUi(mode) {
+    const isExam = mode === "exam";
+    return {
+        label: isExam ? "đề thi" : "chương bài tập",
+        filterId: isExam ? "hsk-exam-filter" : "hsk-exercise-filter",
+        btnId: isExam ? "btn-exam-normalize" : "btn-exercise-normalize",
+        boxId: isExam ? "exam-status-box" : "exercise-status-box",
+        iconId: isExam ? "exam-status-icon" : "exercise-status-icon",
+        msgId: isExam ? "exam-status-message" : "exercise-status-message",
+        reportId: isExam ? "exam-report" : "exercise-report"
+    };
+}
+
+function showWbStatus(mode, message, type = "info") {
+    const ui = wbUi(mode);
+    const box = document.getElementById(ui.boxId);
+    if (!box) return;
+    const icons = { info: "⏳", success: "✅", warning: "⚠️", error: "❌" };
+    box.className = `status-box ${type}`;
+    document.getElementById(ui.iconId).textContent = icons[type] || "ℹ️";
+    document.getElementById(ui.msgId).textContent = message;
+    box.style.display = "flex";
+}
+
+function showWbReport(mode, html) {
+    const ui = wbUi(mode);
+    const el = document.getElementById(ui.reportId);
+    if (!el) return;
+    if (!html) {
+        el.style.display = "none";
+        el.innerHTML = "";
+        return;
+    }
+    el.innerHTML = html;
+    el.style.display = "block";
+}
+
+function setWbBusy(mode, busy) {
+    const ui = wbUi(mode);
+    const btn = document.getElementById(ui.btnId);
+    const input = document.getElementById(ui.filterId);
+    if (btn) btn.disabled = busy;
+    if (input) input.disabled = busy;
+}
+
+function renderWorkbookReport(jobs, notes) {
+    let html = "";
+    for (const { parsed } of jobs) {
+        const rep = parsed.report;
+        html += `<h3>${esc(rep.title || "Mục đã chuẩn hóa")}</h3><ul>`;
+        if (rep.grammarPoints) html += `<li>Điểm ngữ pháp: ${rep.grammarPoints}</li>`;
+        if (rep.questions) html += `<li>Số câu hỏi: ${rep.questions} câu</li>`;
+        if (rep.mcqTables) html += `<li>Bảng trắc nghiệm A/B/C/D: ${rep.mcqTables} bảng</li>`;
+        if (rep.dataTables) html += `<li>Bảng dữ liệu: ${rep.dataTables} bảng</li>`;
+        if (rep.callouts) html += `<li>Khung lưu ý: ${rep.callouts}</li>`;
+        if (rep.hasAnswers) html += `<li>Đã tách sang trang mới cho phần đáp án</li>`;
+        html += `</ul>`;
+    }
+    if (notes.length) {
+        html += `<h3>Lưu ý</h3><ul class="warn">`;
+        for (const n of notes) html += `<li>${esc(n)}</li>`;
+        html += `</ul>`;
+    }
+    return html;
+}
+
+async function normalizeWorkbook(mode) {
+    const ui = wbUi(mode);
+    const filterEl = document.getElementById(ui.filterId);
+    const filter = Parser.parseLessonFilter(filterEl ? filterEl.value : "");
+    if (filter.error) {
+        showWbReport(mode, "");
+        showWbStatus(mode, filter.error, "error");
+        return;
+    }
+
+    setWbBusy(mode, true);
+    showWbReport(mode, "");
+    showWbStatus(mode, `Đang tìm ${ui.label} trong tài liệu…`, "info");
+
+    try {
+        await Word.run(async (context) => {
+            const body = context.document.body;
+            const paras = body.paragraphs;
+            paras.load("items/text,items/styleBuiltIn,items/tableNestingLevel");
+            await context.sync();
+
+            const info = paras.items.map((p) => ({
+                text: p.text || "",
+                isHeading1: p.styleBuiltIn === "Heading1",
+                inTable: (p.tableNestingLevel || 0) > 0
+            }));
+            const { regions } = WorkbookParser.findWorkbookRegions(info, mode);
+
+            if (!regions.length) {
+                const hint = mode === "exam"
+                    ? "Không tìm thấy đề thi chưa chuẩn hóa (## 测试…). Các đề đã chuẩn hóa được giữ nguyên."
+                    : "Không tìm thấy bài tập chưa chuẩn hóa (## 第N章… hoặc ## 专题…). Các chương đã chuẩn hóa được giữ nguyên.";
+                showWbStatus(mode, hint, "info");
+                return;
+            }
+
+            const { matched: targetRegions, missing, available } = Parser.filterRegions(regions, filter);
+            if (!targetRegions.length) {
+                const availMsg = available.length
+                    ? ` Trong tài liệu đang có số hiệu chưa chuẩn hóa: ${available.join(", ")}.`
+                    : "";
+                showWbStatus(mode, `Không tìm thấy ${ui.label} số ${filter.ordered.join(", ")}.${availMsg}`, "warning");
+                return;
+            }
+
+            const font = pickEastAsiaFont();
+            const jobs = targetRegions.map((r, idx) => {
+                const texts = info.slice(r.start, r.end + 1).map((p) => p.text);
+                const parsed = WorkbookParser.parseWorkbookUnit(texts, { pageBreakBefore: idx > 0 });
+                return { r, parsed };
+            });
+
+            showWbStatus(mode, `Đang trình bày ${jobs.length} ${ui.label}…`, "info");
+            const lastIndex = paras.items.length - 1;
+            const inserted = [];
+            for (let k = jobs.length - 1; k >= 0; k--) {
+                const { r, parsed } = jobs[k];
+                if (!parsed.blocks.length) continue;
+                const pkg = Builder.buildPackage(parsed.blocks, { eastAsiaFont: font.font });
+                const range = paras.items[r.start].getRange("Whole").expandTo(paras.items[r.end].getRange("Whole"));
+                const out = range.insertOoxml(pkg, "Replace");
+                inserted.unshift({ range: out, atEnd: r.end === lastIndex, job: jobs[k] });
+            }
+            await context.sync();
+
+            const checks = inserted.map((x) => {
+                const lastP = x.range.paragraphs.getLast();
+                lastP.load("text");
+                const nextP = lastP.getNextOrNullObject();
+                nextP.load("text,styleBuiltIn");
+                const ps = x.range.paragraphs;
+                ps.load("items/style,items/styleBuiltIn");
+                return { x, lastP, nextP, ps };
+            });
+            await context.sync();
+
+            const styleNames = {};
+            const builtinKey = {
+                Normal: "Normal", Heading1: "Heading1", Heading2: "Heading2", Heading3: "Heading3",
+                IntenseQuote: "IntenseQuote", ListParagraph: "ListParagraph"
+            };
+            for (const c of checks) {
+                if (c.lastP.text === "" && !c.nextP.isNullObject) {
+                    c.lastP.delete();
+                } else if (c.x.atEnd && !c.nextP.isNullObject && c.nextP.text === "") {
+                    c.nextP.styleBuiltIn = Word.BuiltInStyleName.normal;
+                }
+                for (const p of c.ps.items) {
+                    const key = builtinKey[p.styleBuiltIn];
+                    if (key && !styleNames[key]) styleNames[key] = p.style;
+                }
+            }
+            if (!styleNames.Normal) styleNames.Normal = "Normal";
+            await context.sync();
+
+            const notes = [];
+            if (missing.length) {
+                notes.push(`Không tìm thấy ${ui.label} chưa chuẩn hóa số: ${missing.join(", ")}.`);
+            }
+            if (font.note) notes.push(font.note);
+            try {
+                await applyStyles(context, styleNames, font.font, notes);
+            } catch (e) {
+                notes.push("Không cập nhật được kiểu: " + (e.message || e));
+            }
+            try {
+                await applyPageSetup(context, notes);
+            } catch (e) {
+                notes.push("Không đặt được khổ giấy A4: " + (e.message || e));
+            }
+
+            showWbStatus(mode, `Đã chuẩn hóa ${jobs.length} ${ui.label}.`, "success");
+            showWbReport(mode, renderWorkbookReport(jobs, notes));
+        });
+        scanLessonsForPdf({ silent: true });
+    } catch (error) {
+        console.error(error);
+        showWbStatus(mode, "Lỗi: " + (error.message || error), "error");
+    } finally {
+        setWbBusy(mode, false);
+    }
+}
+
+/* ---------------------------------------------------------------- *
  * Xuất PDF các phần Heading 2 cho GoodNotes iPad (qua macOS Helper)
  * ---------------------------------------------------------------- */
 
@@ -417,7 +649,7 @@ function showPdfStatus(message, type = "info") {
 }
 
 function setPdfBusy(busy) {
-    const ids = ["btn-pdf-scan", "pdf-lesson-select", "btn-pdf-toggle-all", "btn-pdf-export", "pdf-font-size", "btn-pdf-font-dec", "btn-pdf-font-inc"];
+    const ids = ["btn-pdf-scan", "pdf-type-select", "pdf-lesson-select", "btn-pdf-toggle-all", "btn-pdf-export", "pdf-font-size", "btn-pdf-font-dec", "btn-pdf-font-inc"];
     for (const id of ids) {
         const el = document.getElementById(id);
         if (el) el.disabled = busy;
@@ -441,6 +673,7 @@ function setPdfFontSize(val) {
 
 function initPdfExportUi() {
     const btnScan = document.getElementById("btn-pdf-scan");
+    const typeSelect = document.getElementById("pdf-type-select");
     const lessonSelect = document.getElementById("pdf-lesson-select");
     const btnToggleAll = document.getElementById("btn-pdf-toggle-all");
     const btnExport = document.getElementById("btn-pdf-export");
@@ -449,6 +682,7 @@ function initPdfExportUi() {
     const fontInput = document.getElementById("pdf-font-size");
 
     if (btnScan) btnScan.onclick = () => scanLessonsForPdf({ silent: false });
+    if (typeSelect) typeSelect.onchange = () => renderPdfLessonDropdown();
     if (lessonSelect) lessonSelect.onchange = () => renderPdfSectionsForLesson(Number(lessonSelect.value));
     if (btnToggleAll) {
         btnToggleAll.onclick = () => {
@@ -503,12 +737,62 @@ function renderPdfSectionsForLesson(lessonIdx) {
     updatePdfExportButtonState();
 }
 
+function formatPdfOptionLabel(l) {
+    const prefixMap = { lesson: "Bài", exercise: "Chương", exam: "Đề" };
+    const prefix = prefixMap[l.category];
+    const numTag = (prefix && l.number != null) ? `[${prefix} ${l.number}] ` : "";
+    return `${numTag}${l.title} (${l.sections.length} phần)`;
+}
+
+function renderPdfLessonDropdown() {
+    const typeEl = document.getElementById("pdf-type-select");
+    const selectEl = document.getElementById("pdf-lesson-select");
+    const listEl = document.getElementById("pdf-sections-list");
+    if (!selectEl || !listEl) return;
+
+    const chosenType = typeEl ? typeEl.value : "all";
+    const prevTitle = selectEl.selectedOptions && selectEl.selectedOptions[0]
+        ? selectEl.selectedOptions[0].dataset.title
+        : null;
+
+    const filtered = pdfLessonsCache
+        .map((l, idx) => ({ l, idx }))
+        .filter(({ l }) => chosenType === "all" || l.category === chosenType);
+
+    selectEl.innerHTML = "";
+    if (!filtered.length) {
+        selectEl.disabled = true;
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = pdfLessonsCache.length
+            ? "Không có mục nào thuộc loại đã chọn"
+            : "Chưa có mục đã chuẩn hóa (Heading 1 / 2)";
+        selectEl.appendChild(opt);
+        listEl.innerHTML = `<span class="pdf-empty">${pdfLessonsCache.length ? "Hãy đổi loại nội dung hoặc quét lại." : "Hãy chuẩn hóa bài trước rồi bấm Quét."}</span>`;
+        updatePdfExportButtonState();
+        return;
+    }
+
+    selectEl.disabled = false;
+    let chosenIdx = filtered[0].idx;
+    for (const { l, idx } of filtered) {
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.dataset.title = l.title;
+        opt.textContent = formatPdfOptionLabel(l);
+        selectEl.appendChild(opt);
+        if (prevTitle && l.title === prevTitle) chosenIdx = idx;
+    }
+    selectEl.value = String(chosenIdx);
+    renderPdfSectionsForLesson(chosenIdx);
+}
+
 async function scanLessonsForPdf({ silent = false } = {}) {
     const selectEl = document.getElementById("pdf-lesson-select");
     const listEl = document.getElementById("pdf-sections-list");
     if (!selectEl || !listEl) return;
 
-    if (!silent) showPdfStatus("Đang quét danh sách bài…", "info");
+    if (!silent) showPdfStatus("Đang quét danh sách mục…", "info");
     try {
         await Word.run(async (context) => {
             const paras = context.document.body.paragraphs;
@@ -523,36 +807,11 @@ async function scanLessonsForPdf({ silent = false } = {}) {
             const { lessons } = PdfExport.scanDocumentStructure(info);
             pdfLessonsCache = lessons;
 
-            const prevTitle = selectEl.selectedOptions && selectEl.selectedOptions[0]
-                ? selectEl.selectedOptions[0].dataset.title
-                : null;
-
-            selectEl.innerHTML = "";
-            if (!lessons.length) {
-                selectEl.disabled = true;
-                const opt = document.createElement("option");
-                opt.value = "";
-                opt.textContent = "Chưa có bài đã chuẩn hóa (Heading 1 / 2)";
-                selectEl.appendChild(opt);
-                listEl.innerHTML = `<span class="pdf-empty">Hãy chuẩn hóa bài học trước rồi bấm Quét bài.</span>`;
-                updatePdfExportButtonState();
-                if (!silent) showPdfStatus("Chưa tìm thấy mục Heading 1 / Heading 2 nào trong tài liệu.", "warning");
-                return;
+            renderPdfLessonDropdown();
+            if (!silent) {
+                if (lessons.length) showPdfStatus(`Đã tìm thấy ${lessons.length} mục.`, "success");
+                else showPdfStatus("Chưa tìm thấy mục Heading 1 / Heading 2 nào trong tài liệu.", "warning");
             }
-
-            selectEl.disabled = false;
-            let chosenIdx = 0;
-            lessons.forEach((l, idx) => {
-                const opt = document.createElement("option");
-                opt.value = String(idx);
-                opt.dataset.title = l.title;
-                opt.textContent = `${l.title} (${l.sections.length} phần)`;
-                selectEl.appendChild(opt);
-                if (prevTitle && l.title === prevTitle) chosenIdx = idx;
-            });
-            selectEl.value = String(chosenIdx);
-            renderPdfSectionsForLesson(chosenIdx);
-            if (!silent) showPdfStatus(`Đã tìm thấy ${lessons.length} bài học.`, "success");
         });
     } catch (err) {
         console.error(err);
@@ -669,22 +928,35 @@ async function exportSelectedPdf() {
             const sectionsOut = [];
 
             for (const { sl, ooxml } of ooxmlReqs) {
-                const parsedParas = PdfExport.parseOoxmlParagraphs(ooxml.value);
-                const htmls = [];
-                let xmlCursor = 0;
+                const nodes = PdfExport.parseOoxmlNodes(ooxml.value);
+                const outsideIndices = [];
                 for (let i = sl.start; i <= sl.end; i++) {
-                    if (info[i].inTable) continue;
-                    const ooxmlP = parsedParas[xmlCursor++] || null;
-                    const li = listItems.get(i);
+                    if (!info[i].inTable) outsideIndices.push(i);
+                }
+                const htmls = [];
+                let pCursor = 0;
+                for (const node of nodes) {
+                    if (node.kind === "table") {
+                        const th = PdfExport.renderTableHtml(node);
+                        if (th) htmls.push(th);
+                        continue;
+                    }
+                    const idx = outsideIndices[pCursor++];
+                    if (idx === undefined) {
+                        const h = PdfExport.renderParagraphHtml({ text: "", styleBuiltIn: "", style: "", isListItem: false }, node);
+                        if (h) htmls.push(h);
+                        continue;
+                    }
+                    const li = listItems.get(idx);
                     const meta = {
-                        text: info[i].text,
-                        styleBuiltIn: info[i].styleBuiltIn,
-                        style: info[i].style,
-                        isListItem: info[i].isListItem,
+                        text: info[idx].text,
+                        styleBuiltIn: info[idx].styleBuiltIn,
+                        style: info[idx].style,
+                        isListItem: info[idx].isListItem,
                         listLevel: (li && !li.isNullObject) ? li.level : 0,
                         listString: (li && !li.isNullObject) ? li.listString : "•"
                     };
-                    const h = PdfExport.renderParagraphHtml(meta, ooxmlP);
+                    const h = PdfExport.renderParagraphHtml(meta, node);
                     if (h) htmls.push(h);
                 }
                 if (sl.kind === "header") {

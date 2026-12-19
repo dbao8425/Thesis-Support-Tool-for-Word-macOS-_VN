@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const assert = require("assert");
 const P = require("../src/hsk/mdParser");
+const Wb = require("../src/hsk/workbookParser");
 const B = require("../src/hsk/ooxmlBuilder");
 const PdfExport = require("../src/hsk/pdfExport");
 
@@ -381,6 +382,108 @@ check("đọc OOXML giữ đậm/nghiêng/ngắt dòng mềm và dựng HTML A4 
     assert.ok(html.includes('class="hsk-section page-break"'));
     assert.ok(!html.includes('<header class="hsk-lesson-header">'), "không kèm tiêu đề bài khi includeLessonTitle=false");
     assert.strictEqual(PdfExport.buildPdfFilename("第一课：她请我们吃了北京烤鸭", ["生词", "课文"]), "第一课_生词_课文.pdf");
+});
+
+/* ---------------- 8. Bài tập & Bài thi (Workbook / Exam) ---------------- */
+console.log("8. Bài tập & Bài thi (Workbook / Exam)");
+check("tách câu trắc nghiệm A/B/C/D và không tách nhầm chọn vị trí hay hội thoại", () => {
+    const m4 = Wb.splitMcqOptions("你今天＿＿＿很高兴？　A 看见　B 看上去　C 看到　D 看一看");
+    assert.ok(m4);
+    assert.strictEqual(m4.stem, "你今天＿＿＿很高兴？");
+    assert.strictEqual(m4.options.length, 4);
+    assert.strictEqual(m4.options[1].letter, "B");
+    assert.strictEqual(m4.options[1].text, "看上去");
+
+    const m3 = Wb.splitMcqOptions("他们为什么等了很久？　A 飞机晚点了　B 白家月在找护照　C 去错了地方");
+    assert.ok(m3);
+    assert.strictEqual(m3.options.length, 3);
+
+    const mOnly = Wb.splitMcqOptions("A 我的一个好朋友　B 好我的一个朋友　C 我的好一个朋友　D 一个好朋友我的");
+    assert.ok(mOnly);
+    assert.strictEqual(mOnly.stem, "");
+    assert.strictEqual(mOnly.options.length, 4);
+
+    assert.strictEqual(Wb.splitMcqOptions("这个 A 小区 B 很 C 安静 D 。（看上去）"), null, "không tách câu chọn vị trí");
+    assert.strictEqual(Wb.splitMcqOptions("A：你觉得怎么样？　B：很好。"), null, "không tách câu hội thoại");
+});
+
+check("tìm vùng Bài tập (第N章 / 专题) và Bài thi (测试) độc lập", () => {
+    const paras = [
+        { text: "## 第1章　我们去机场接你们", isHeading1: false },
+        { text: "1. 测试", isHeading1: false },
+        { text: "## 专题三　程度补语", isHeading1: false },
+        { text: "1. 测试", isHeading1: false },
+        { text: "## 测试一　HSK3（第1—9课）", isHeading1: false },
+        { text: "1. 测试", isHeading1: false },
+        { text: "## 测试十二　总复习", isHeading1: false },
+        { text: "1. 测试", isHeading1: false }
+    ];
+    const ex = Wb.findWorkbookRegions(paras, "exercise");
+    assert.strictEqual(ex.regions.length, 2);
+    assert.deepStrictEqual(ex.regions.map(r => r.lessonNumber), [1, 3]);
+
+    const tm = Wb.findWorkbookRegions(paras, "exam");
+    assert.strictEqual(tm.regions.length, 2);
+    assert.deepStrictEqual(tm.regions.map(r => r.lessonNumber), [1, 12]);
+});
+
+check("parse Bài tập: bảng dữ liệu, bảng trắc nghiệm không viền, callout, ngắt trang đáp án", () => {
+    const sampleWb = [
+        "## 第1章　我们去机场接你们",
+        "**Chương 1: Chúng tôi ra sân bay đón các bạn** · 《新HSK教程3》第1课 · 148题",
+        "### 语法点一　固定短语",
+        "#### 语法小结",
+        "| 疑问代词 | 意思 | 例句 |",
+        "| --- | --- | --- |",
+        "| 谁 | 某个人 | 外面有谁。 |",
+        "#### 一、选择正确答案",
+        "1. 你今天＿＿＿很高兴？　A 看见　B 看上去　C 看到　D 看一看",
+        "9. 这个 A 小区 B 很 C 安静 D 。（看上去）",
+        "### 第1章 答案与解析 · Đáp án và giải thích",
+        "**一、选择：** 1 B",
+        "> Lưu ý cho người Việt: không cần dịch chữ đó."
+    ];
+    const res = Wb.parseWorkbookUnit(sampleWb);
+    assert.strictEqual(res.report.questions, 2);
+    assert.strictEqual(res.report.mcqTables, 1);
+    assert.strictEqual(res.report.dataTables, 1);
+    assert.strictEqual(res.report.callouts, 1);
+    assert.strictEqual(res.report.hasAnswers, true);
+
+    const ansH2 = res.blocks.find(b => b.style === "Heading2" && /答案/.test(txt(b)));
+    assert.ok(ansH2 && ansH2.pageBreakBefore === true, "đáp án tự ngắt trang mới");
+
+    const wbPkg = B.buildPackage(res.blocks, { eastAsiaFont: "KaiTi" });
+    assert.ok(wbPkg.includes('<w:tblLayout w:type="fixed"/>'), "bảng trắc nghiệm chia đều cột cố định");
+    assert.ok(wbPkg.includes('<w:pStyle w:val="McqOption"/>'));
+    assert.ok(wbPkg.includes('<w:tblHeader/>'), "bảng dữ liệu có header row");
+    assert.ok(wbPkg.includes('<w:pStyle w:val="Callout"/>'));
+    assert.ok(wbPkg.includes('<w:pageBreakBefore/>'));
+
+    // Kiểm tra PdfExport đọc lại được cả bảng trắc nghiệm + bảng dữ liệu từ OOXML
+    const nodes = PdfExport.parseOoxmlNodes(wbPkg);
+    const tbls = nodes.filter(n => n.kind === "table");
+    assert.strictEqual(tbls.length, 2);
+    assert.strictEqual(tbls[0].mcq, false);
+    assert.strictEqual(tbls[1].mcq, true);
+    assert.ok(PdfExport.renderTableHtml(tbls[1]).includes('class="hsk-mcq-table"'));
+    assert.ok(PdfExport.renderTableHtml(tbls[0]).includes('class="hsk-data-table"'));
+});
+
+check("PdfExport phân loại đúng Bài học / Bài tập / Bài thi", () => {
+    const { lessons } = PdfExport.scanDocumentStructure([
+        { text: "第一课：她请我们吃了北京烤鸭", styleBuiltIn: "Heading1" },
+        { text: "生词", styleBuiltIn: "Heading2" },
+        { text: "第1章　我们去机场接你们", styleBuiltIn: "Heading1" },
+        { text: "语法点一", styleBuiltIn: "Heading2" },
+        { text: "测试一　HSK3（第1—9课）", styleBuiltIn: "Heading1" },
+        { text: "一、阅读", styleBuiltIn: "Heading2" }
+    ]);
+    assert.deepStrictEqual(lessons.map(l => [l.category, l.number]), [
+        ["lesson", 1],
+        ["exercise", 1],
+        ["exam", 1]
+    ]);
 });
 
 if (process.argv.includes("--dump")) {

@@ -8,6 +8,9 @@
 
 "use strict";
 
+const Md = require("./mdParser");
+const Wb = require("./workbookParser");
+
 function escHtml(s) {
     return String(s || "").replace(/[&<>"]/g, (c) => ({
         "&": "&amp;",
@@ -19,6 +22,20 @@ function escHtml(s) {
 
 function trimStr(s) {
     return String(s || "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+}
+
+function classifyHeadingTitle(title) {
+    const t = trimStr(title);
+    if (Md.isLessonTitleText(t)) {
+        return { category: "lesson", number: Md.extractLessonNumber(t) };
+    }
+    if (Wb.isWorkbookHeadingText(t, "exam")) {
+        return { category: "exam", number: Wb.extractWorkbookNumber(t, "exam") };
+    }
+    if (Wb.isWorkbookHeadingText(t, "exercise")) {
+        return { category: "exercise", number: Wb.extractWorkbookNumber(t, "exercise") };
+    }
+    return { category: "other", number: null };
 }
 
 /**
@@ -57,9 +74,12 @@ function scanDocumentStructure(paras) {
 
         if (p.styleBuiltIn === "Heading1") {
             closeLesson(i - 1);
+            const cls = classifyHeadingTitle(text);
             curLesson = {
                 index: lessons.length,
                 title: text,
+                category: cls.category,
+                number: cls.number,
                 start: i,
                 end: i,
                 headerEnd: i,
@@ -73,6 +93,8 @@ function scanDocumentStructure(paras) {
                 curLesson = {
                     index: lessons.length,
                     title: "Tài liệu hiện tại",
+                    category: "other",
+                    number: null,
                     start: i,
                     end: i,
                     headerEnd: i - 1,
@@ -111,49 +133,103 @@ function unescapeXml(s) {
         .replace(/&amp;/g, "&");
 }
 
+function parseSingleParagraphXml(pXml) {
+    const styleM = pXml.match(/<w:pStyle\b[^>]*w:val="([^"]+)"/);
+    const styleId = styleM ? styleM[1] : "";
+
+    const runs = [];
+    const rMatches = pXml.match(/<w:r\b[^>]*>[\s\S]*?<\/w:r>/g) || [];
+    for (const rXml of rMatches) {
+        const rPrM = rXml.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/);
+        const rPr = rPrM ? rPrM[1] : "";
+        const bold = /<w:b\b(?![^>]*w:val="(?:0|false)")/.test(rPr);
+        const italic = /<w:i\b(?![^>]*w:val="(?:0|false)")/.test(rPr);
+
+        const tokenRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:br\b[^>]*\/>|<w:cr\b[^>]*\/>|<w:tab\b[^>]*\/>/g;
+        let m;
+        while ((m = tokenRe.exec(rXml)) !== null) {
+            const full = m[0];
+            if (full.startsWith("<w:br") || full.startsWith("<w:cr")) {
+                runs.push({ br: true });
+            } else if (full.startsWith("<w:tab")) {
+                runs.push({ t: "    ", b: bold, i: italic });
+            } else {
+                const text = unescapeXml(m[1]);
+                if (text) runs.push({ t: text, b: bold, i: italic });
+            }
+        }
+    }
+    return { styleId, runs };
+}
+
+function parseSingleTableXml(tblXml) {
+    const isMcq = /w:val="McqOption"/.test(tblXml) || (/<w:top\b[^>]*w:val="none"/.test(tblXml) && /<w:insideV\b[^>]*w:val="none"/.test(tblXml));
+    const trMatches = tblXml.match(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/g) || [];
+    const rows = trMatches.map((trXml) => {
+        const isHeader = /<w:tblHeader\b/.test(trXml);
+        const tcMatches = trXml.match(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/g) || [];
+        const cells = tcMatches.map((tcXml) => {
+            const pMatches = tcXml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>|<w:p\b[^>]*\/>/g) || [];
+            return pMatches.map(parseSingleParagraphXml);
+        });
+        return { isHeader, cells };
+    });
+    return { kind: "table", mcq: isMcq, rows };
+}
+
 /**
- * Tách một chuỗi OOXML (từ range.getOoxml()) thành danh sách các đoạn <w:p>
- * kèm runs (text, bold, italic, br).
- * Bỏ qua các <w:p> nằm trong bảng (<w:tbl>) để khớp 1-1 với đoạn ngoài bảng.
+ * Tách OOXML thành chuỗi node cấp thân (<w:p> và <w:tbl>) giữ đúng thứ tự.
  */
-function parseOoxmlParagraphs(ooxml) {
+function parseOoxmlNodes(ooxml) {
     const xml = String(ooxml || "");
     const bodyMatch = xml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/);
     const body = bodyMatch ? bodyMatch[1] : xml;
 
-    // Bỏ nội dung bảng nếu có để không lệch chỉ số đoạn ngoài bảng
-    const stripped = body.replace(/<w:tbl\b[\s\S]*?<\/w:tbl>/g, "");
-    const pMatches = stripped.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>|<w:p\b[^>]*\/>/g) || [];
-
-    return pMatches.map((pXml) => {
-        const styleM = pXml.match(/<w:pStyle\b[^>]*w:val="([^"]+)"/);
-        const styleId = styleM ? styleM[1] : "";
-
-        const runs = [];
-        const rMatches = pXml.match(/<w:r\b[^>]*>[\s\S]*?<\/w:r>/g) || [];
-        for (const rXml of rMatches) {
-            const rPrM = rXml.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/);
-            const rPr = rPrM ? rPrM[1] : "";
-            const bold = /<w:b\b(?![^>]*w:val="(?:0|false)")/.test(rPr);
-            const italic = /<w:i\b(?![^>]*w:val="(?:0|false)")/.test(rPr);
-
-            // Duyệt tuần tự <w:t>, <w:br/>, <w:tab/>
-            const tokenRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:br\b[^>]*\/>|<w:cr\b[^>]*\/>|<w:tab\b[^>]*\/>/g;
-            let m;
-            while ((m = tokenRe.exec(rXml)) !== null) {
-                const full = m[0];
-                if (full.startsWith("<w:br") || full.startsWith("<w:cr")) {
-                    runs.push({ br: true });
-                } else if (full.startsWith("<w:tab")) {
-                    runs.push({ t: "    ", b: bold, i: italic });
-                } else {
-                    const text = unescapeXml(m[1]);
-                    if (text) runs.push({ t: text, b: bold, i: italic });
-                }
-            }
+    const nodes = [];
+    const re = /<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>|<w:p\b[^>]*>[\s\S]*?<\/w:p>|<w:p\b[^>]*\/>/g;
+    let m;
+    while ((m = re.exec(body)) !== null) {
+        const chunk = m[0];
+        if (chunk.startsWith("<w:tbl")) {
+            nodes.push(parseSingleTableXml(chunk));
+        } else {
+            nodes.push(Object.assign({ kind: "p" }, parseSingleParagraphXml(chunk)));
         }
-        return { styleId, runs };
-    });
+    }
+    return nodes;
+}
+
+/**
+ * Tách một chuỗi OOXML thành danh sách các đoạn <w:p> ngoài bảng (tương thích ngược).
+ */
+function parseOoxmlParagraphs(ooxml) {
+    return parseOoxmlNodes(ooxml).filter((n) => n.kind === "p");
+}
+
+function renderTableHtml(tblNode) {
+    const rows = tblNode.rows || [];
+    if (!rows.length) return "";
+
+    if (tblNode.mcq) {
+        const bodyRows = rows.map((row) => {
+            const tds = row.cells.map((cellParas) => {
+                const textHtml = cellParas.map((p) => renderRunsHtml(p.runs, "")).join("<br>");
+                return `<td><div class="hsk-mcq-cell">${textHtml}</div></td>`;
+            }).join("");
+            return `<tr>${tds}</tr>`;
+        }).join("");
+        return `<table class="hsk-mcq-table"><tbody>${bodyRows}</tbody></table>`;
+    }
+
+    const bodyRows = rows.map((row, rIdx) => {
+        const tag = (row.isHeader || rIdx === 0) ? "th" : "td";
+        const cells = row.cells.map((cellParas) => {
+            const textHtml = cellParas.map((p) => renderRunsHtml(p.runs, "")).join("<br>");
+            return `<${tag}>${textHtml}</${tag}>`;
+        }).join("");
+        return `<tr>${cells}</tr>`;
+    }).join("");
+    return `<table class="hsk-data-table"><tbody>${bodyRows}</tbody></table>`;
 }
 
 function renderRunsHtml(runs, fallbackText) {
@@ -185,6 +261,8 @@ function classifyParagraph(meta, ooxmlPara) {
     if (sb === "Heading3" || sid === "heading3") return "h3";
     if (sb === "IntenseQuote" || sid === "intensequote") return "quote";
     if (sn.includes("hội thoại") || sn.includes("hoithoai") || sid.includes("hoithoai")) return "dialogue";
+    if (sn.includes("ghi chú") || sid === "callout") return "callout";
+    if (sn.includes("câu hỏi") || sid === "exerciseitem") return "exercise";
     if (meta.isListItem || sb === "ListParagraph" || sid === "listparagraph") return "list";
     return "normal";
 }
@@ -200,6 +278,8 @@ function renderParagraphHtml(meta, ooxmlPara) {
     if (kind === "h3") return `<h3 class="hsk-h3">${inner}</h3>`;
     if (kind === "quote") return `<div class="hsk-quote">${inner}</div>`;
     if (kind === "dialogue") return `<p class="hsk-dialogue">${inner}</p>`;
+    if (kind === "callout") return `<div class="hsk-callout">${inner}</div>`;
+    if (kind === "exercise") return `<p class="hsk-exercise">${inner}</p>`;
 
     if (meta.isListItem) {
         const level = Math.max(0, Math.min(4, Number(meta.listLevel || 0)));
@@ -353,6 +433,56 @@ html, body {
     flex: 1 1 auto;
     min-width: 0;
 }
+.hsk-exercise {
+    margin: 0 0 ${Math.round(paraGap * 0.7)}pt 0;
+    padding-left: 2em;
+    text-indent: -2em;
+    text-align: left;
+}
+.hsk-callout {
+    margin: ${Math.round(basePt * 0.4)}pt 0 ${Math.round(basePt * 0.55)}pt 0;
+    padding: ${Math.round(basePt * 0.35)}pt ${Math.round(basePt * 0.6)}pt;
+    border-left: 2.5pt solid #0F4761;
+    background: #F4F8FA;
+    color: #0F4761;
+    font-style: italic;
+    text-align: left;
+}
+.hsk-mcq-table {
+    width: calc(100% - 1.6em);
+    margin: 0 0 ${Math.round(paraGap * 0.85)}pt 1.6em;
+    border-collapse: collapse;
+    table-layout: fixed;
+    break-inside: avoid;
+}
+.hsk-mcq-table td {
+    vertical-align: top;
+    padding: 0 8pt 2pt 0;
+    border: none;
+}
+.hsk-mcq-cell {
+    padding-left: 1.5em;
+    text-indent: -1.5em;
+    text-align: left;
+    line-height: ${dialogueLineHeight};
+}
+.hsk-data-table {
+    width: 100%;
+    margin: ${Math.round(basePt * 0.4)}pt 0 ${Math.round(basePt * 0.65)}pt 0;
+    border-collapse: collapse;
+    font-size: ${Math.max(11, Math.round((basePt - 1) * 10) / 10)}pt;
+    line-height: 1.45;
+}
+.hsk-data-table th, .hsk-data-table td {
+    border: 0.6pt solid #CBD5E1;
+    padding: 4pt 6pt;
+    text-align: left;
+    vertical-align: top;
+}
+.hsk-data-table th {
+    background: #F1F5F9;
+    font-weight: 700;
+}
 strong { font-weight: 700; }
 em { font-style: italic; }
 </style>
@@ -379,8 +509,11 @@ function buildPdfFilename(lessonTitle, sectionTitles) {
 
 const api = {
     scanDocumentStructure,
+    classifyHeadingTitle,
+    parseOoxmlNodes,
     parseOoxmlParagraphs,
     renderParagraphHtml,
+    renderTableHtml,
     buildPrintHtml,
     buildPdfFilename
 };
