@@ -470,20 +470,75 @@ check("parse Bài tập: bảng dữ liệu, bảng trắc nghiệm không viề
     assert.ok(PdfExport.renderTableHtml(tbls[0]).includes('class="hsk-data-table"'));
 });
 
-check("PdfExport phân loại đúng Bài học / Bài tập / Bài thi", () => {
+check("PdfExport phân loại đúng Bài học / Bài tập / Chuyên đề / Bài thi", () => {
     const { lessons } = PdfExport.scanDocumentStructure([
         { text: "第一课：她请我们吃了北京烤鸭", styleBuiltIn: "Heading1" },
         { text: "生词", styleBuiltIn: "Heading2" },
         { text: "第1章　我们去机场接你们", styleBuiltIn: "Heading1" },
         { text: "语法点一", styleBuiltIn: "Heading2" },
+        { text: "专题一　“把”字句（全部类型）", styleBuiltIn: "Heading1" },
+        { text: "知识梳理", styleBuiltIn: "Heading2" },
         { text: "测试一　HSK3（第1—9课）", styleBuiltIn: "Heading1" },
         { text: "一、阅读", styleBuiltIn: "Heading2" }
     ]);
     assert.deepStrictEqual(lessons.map(l => [l.category, l.number]), [
         ["lesson", 1],
         ["exercise", 1],
+        ["topic", 1],
         ["exam", 1]
     ]);
+});
+
+check("Bài thi & Chuyên đề: mỗi heading sang trang mới, ★ xuống dòng mới, gom đáp án ghép câu 2 cột, nhận 专题一/二 (###)", () => {
+    const examSample = [
+        "## 测试一　HSK3（第1—9课）",
+        "**Đề 1 · HSK3 · 40题**",
+        "### 一、阅读",
+        "#### 第一部分：为每个句子找到对应的回答",
+        "**（一）1—5题**",
+        "A 没关系，我也刚到。\\",
+        "B 是啊，我已经在这儿住了五年了。\\",
+        "C 不太远，坐公共汽车二十分钟就到了。\\",
+        "D 他去图书馆借书了，一会儿就回来。\\",
+        "E 好的，我已经把它放在桌子上了。\\",
+        "F 我也觉得，下次我们再来这家饭馆吧。",
+        "1. 对不起，我来晚了。（　）",
+        "#### 第三部分：阅读短文",
+        "21. 我每天早上七点起床，先跑半个小时步。★ 他每天早上先做什么？　A 吃早饭　B 跑步　C 骑自行车",
+        "### 二、书写",
+        "31. 被　我的　弟弟　吃了　蛋糕"
+    ];
+    const ex = Wb.parseWorkbookUnit(examSample);
+    // Heading đầu (H1, H2 đầu, H3 đầu) không tạo trang trắng; H3 tiếp theo và H2 tiếp theo phải ngắt trang
+    const h3Second = ex.blocks.find(b => b.style === "Heading3" && txt(b).includes("第三部分"));
+    const h2Second = ex.blocks.find(b => b.style === "Heading2" && txt(b).includes("二、书写"));
+    assert.strictEqual(h3Second.pageBreakBefore, true, "H3 tiếp theo ngắt trang mới");
+    assert.strictEqual(h2Second.pageBreakBefore, true, "H2 tiếp theo ngắt trang mới");
+
+    // 6 dòng A..F dài được gom thành bảng 2 cột x 3 hàng
+    const bankTbl = ex.blocks.find(b => b.kind === "table" && b.mcq && b.rows.length === 3 && b.rows[0].length === 2);
+    assert.ok(bankTbl, "gom 6 phương án ghép câu dài thành bảng 2 cột x 3 hàng");
+
+    // Câu 21 có ★ xuống dòng mới (soft break trước ★)
+    const q21 = ex.blocks.find(b => b.style === "ExerciseItem" && txt(b).startsWith("21."));
+    assert.ok(q21 && q21.runs.some(r => r.br), "chèn ngắt dòng mềm trước ★");
+    assert.ok(txt(q21).includes("\n★ 他每天早上先做什么？"));
+
+    // Chuyên đề cấp ### (专题一) vẫn được nhận và đẩy lên Heading 1 / Heading 2
+    const topicParas = [
+        { text: "### 专题一　“把”字句（全部类型）", isHeading1: false },
+        { text: "**Chuyên đề 1** · 45题", isHeading1: false },
+        { text: "#### 知识梳理", isHeading1: false },
+        { text: "#### 一、选择正确答案", isHeading1: false },
+        { text: "1. 测试", isHeading1: false }
+    ];
+    const found = Wb.findWorkbookRegions(topicParas, "topic");
+    assert.strictEqual(found.regions.length, 1);
+    assert.strictEqual(found.regions[0].lessonNumber, 1);
+    assert.strictEqual(found.regions[0].rootLevel, 3);
+    const parsedTopic = Wb.parseWorkbookUnit(topicParas.map(p => p.text), { rootLevel: 3 });
+    assert.strictEqual(parsedTopic.blocks[0].style, "Heading1");
+    assert.strictEqual(parsedTopic.blocks[2].style, "Heading2");
 });
 
 if (process.argv.includes("--dump")) {

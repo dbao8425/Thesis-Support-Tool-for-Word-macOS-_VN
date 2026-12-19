@@ -32,8 +32,11 @@ function classifyHeadingTitle(title) {
     if (Wb.isWorkbookHeadingText(t, "exam")) {
         return { category: "exam", number: Wb.extractWorkbookNumber(t, "exam") };
     }
-    if (Wb.isWorkbookHeadingText(t, "exercise")) {
-        return { category: "exercise", number: Wb.extractWorkbookNumber(t, "exercise") };
+    if (Wb.isWorkbookHeadingText(t, "topic")) {
+        return { category: "topic", number: Wb.extractWorkbookNumber(t, "topic") };
+    }
+    if (Wb.isWorkbookHeadingText(t, "chapter")) {
+        return { category: "exercise", number: Wb.extractWorkbookNumber(t, "chapter") };
     }
     return { category: "other", number: null };
 }

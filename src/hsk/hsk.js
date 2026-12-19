@@ -482,6 +482,10 @@ function setWbBusy(mode, busy) {
     const input = document.getElementById(ui.filterId);
     if (btn) btn.disabled = busy;
     if (input) input.disabled = busy;
+    if (mode === "exercise") {
+        const kindEl = document.getElementById("hsk-exercise-kind");
+        if (kindEl) kindEl.disabled = busy;
+    }
 }
 
 function renderWorkbookReport(jobs, notes) {
@@ -531,12 +535,16 @@ async function normalizeWorkbook(mode) {
                 isHeading1: p.styleBuiltIn === "Heading1",
                 inTable: (p.tableNestingLevel || 0) > 0
             }));
-            const { regions } = WorkbookParser.findWorkbookRegions(info, mode);
+            const kindEl = mode === "exercise" ? document.getElementById("hsk-exercise-kind") : null;
+            const searchMode = (kindEl && kindEl.value) ? kindEl.value : mode;
+            const { regions } = WorkbookParser.findWorkbookRegions(info, searchMode);
 
             if (!regions.length) {
                 const hint = mode === "exam"
                     ? "Không tìm thấy đề thi chưa chuẩn hóa (## 测试…). Các đề đã chuẩn hóa được giữ nguyên."
-                    : "Không tìm thấy bài tập chưa chuẩn hóa (## 第N章… hoặc ## 专题…). Các chương đã chuẩn hóa được giữ nguyên.";
+                    : (searchMode === "topic"
+                        ? "Không tìm thấy chuyên đề chưa chuẩn hóa (专题一–十二). Các chuyên đề đã chuẩn hóa được giữ nguyên."
+                        : "Không tìm thấy bài tập chưa chuẩn hóa (## 第N章… hoặc 专题…). Các mục đã chuẩn hóa được giữ nguyên.");
                 showWbStatus(mode, hint, "info");
                 return;
             }
@@ -553,7 +561,10 @@ async function normalizeWorkbook(mode) {
             const font = pickEastAsiaFont();
             const jobs = targetRegions.map((r, idx) => {
                 const texts = info.slice(r.start, r.end + 1).map((p) => p.text);
-                const parsed = WorkbookParser.parseWorkbookUnit(texts, { pageBreakBefore: idx > 0 });
+                const parsed = WorkbookParser.parseWorkbookUnit(texts, {
+                    rootLevel: r.rootLevel,
+                    pageBreakBefore: idx > 0 || r.start > 0
+                });
                 return { r, parsed };
             });
 
@@ -738,7 +749,7 @@ function renderPdfSectionsForLesson(lessonIdx) {
 }
 
 function formatPdfOptionLabel(l) {
-    const prefixMap = { lesson: "Bài", exercise: "Chương", exam: "Đề" };
+    const prefixMap = { lesson: "Bài", exercise: "Chương", topic: "Chuyên đề", exam: "Đề" };
     const prefix = prefixMap[l.category];
     const numTag = (prefix && l.number != null) ? `[${prefix} ${l.number}] ` : "";
     return `${numTag}${l.title} (${l.sections.length} phần)`;

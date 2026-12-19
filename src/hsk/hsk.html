@@ -64,10 +64,16 @@
         <!-- TAB 2: BÀI TẬP -->
         <section id="panel-exercise" class="tab-panel">
             <div class="config-card hsk-filter-card">
+                <label class="config-label" for="hsk-exercise-kind">Phạm vi bài tập</label>
+                <select id="hsk-exercise-kind" class="pdf-select">
+                    <option value="exercise">Tất cả (Chương &amp; Chuyên đề)</option>
+                    <option value="chapter">Chương (## 第N章…)</option>
+                    <option value="topic">Chuyên đề (专题一–十二)</option>
+                </select>
                 <label class="config-label" for="hsk-exercise-filter">Số hiệu chương / chuyên đề</label>
                 <input id="hsk-exercise-filter" class="hsk-filter-input" type="text"
                        placeholder="Để trống = tất cả (VD: 1, 2, 3-5)" autocomplete="off" spellcheck="false">
-                <p class="hsk-filter-hint">Nhận diện <code>## 第N章…</code> và <code>## 专题…</code>. Để trống để xử lý tất cả.</p>
+                <p class="hsk-filter-hint">Hỗ trợ cả <code>## 第N章</code> lẫn 12 chuyên đề (<code>### 专题一/二</code> và <code>## 专题三–十二</code>).</p>
             </div>
 
             <button id="btn-exercise-normalize" class="btn btn-primary">
@@ -136,7 +142,8 @@
                     <select id="pdf-type-select" class="pdf-select">
                         <option value="all">Tất cả</option>
                         <option value="lesson">Bài học (第…课)</option>
-                        <option value="exercise">Bài tập (第…章 / 专题)</option>
+                        <option value="exercise">Bài tập chương (第…章)</option>
+                        <option value="topic">Chuyên đề (专题…)</option>
                         <option value="exam">Bài thi (测试…)</option>
                     </select>
                 </div>
