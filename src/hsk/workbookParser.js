@@ -417,8 +417,7 @@ function parseWorkbookUnit(lines, opts) {
                     inAnswers = false;
                 }
                 inSummary = /语法小结|知识梳理|使用说明/.test(titleText);
-                const needBreak = hasContentSinceLastBreak || isAns;
-                push("Heading2", [{ t: titleText }], needBreak ? { pageBreakBefore: true } : null);
+                push("Heading2", [{ t: titleText }]);
                 hasContentSinceLastBreak = false;
             } else {
                 // Heading 3 (tiểu mục: 一、选择正确答案 / 第一部分 / 语法小结...)
@@ -429,8 +428,7 @@ function parseWorkbookUnit(lines, opts) {
                     inAnswers = true;
                 }
                 inSummary = /语法小结|知识梳理|使用说明/.test(titleText);
-                const needBreak = hasContentSinceLastBreak || isAns;
-                push("Heading3", [{ t: titleText }], needBreak ? { pageBreakBefore: true } : null);
+                push("Heading3", [{ t: titleText }]);
                 hasContentSinceLastBreak = false;
             }
             continue;

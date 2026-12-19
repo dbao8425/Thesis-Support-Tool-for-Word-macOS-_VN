@@ -451,14 +451,13 @@ check("parse Bài tập: bảng dữ liệu, bảng trắc nghiệm không viề
     assert.strictEqual(res.report.hasAnswers, true);
 
     const ansH2 = res.blocks.find(b => b.style === "Heading2" && /答案/.test(txt(b)));
-    assert.ok(ansH2 && ansH2.pageBreakBefore === true, "đáp án tự ngắt trang mới");
+    assert.ok(ansH2 && !ansH2.pageBreakBefore, "chỉ Heading 1 ngắt trang");
 
     const wbPkg = B.buildPackage(res.blocks, { eastAsiaFont: "KaiTi" });
     assert.ok(wbPkg.includes('<w:tblLayout w:type="fixed"/>'), "bảng trắc nghiệm chia đều cột cố định");
     assert.ok(wbPkg.includes('<w:pStyle w:val="McqOption"/>'));
     assert.ok(wbPkg.includes('<w:tblHeader/>'), "bảng dữ liệu có header row");
     assert.ok(wbPkg.includes('<w:pStyle w:val="Callout"/>'));
-    assert.ok(wbPkg.includes('<w:pageBreakBefore/>'));
 
     // Kiểm tra PdfExport đọc lại được cả bảng trắc nghiệm + bảng dữ liệu từ OOXML
     const nodes = PdfExport.parseOoxmlNodes(wbPkg);
@@ -512,8 +511,8 @@ check("Bài thi & Chuyên đề: mỗi heading sang trang mới, ★ xuống dò
     // Heading đầu (H1, H2 đầu, H3 đầu) không tạo trang trắng; H3 tiếp theo và H2 tiếp theo phải ngắt trang
     const h3Second = ex.blocks.find(b => b.style === "Heading3" && txt(b).includes("第三部分"));
     const h2Second = ex.blocks.find(b => b.style === "Heading2" && txt(b).includes("二、书写"));
-    assert.strictEqual(h3Second.pageBreakBefore, true, "H3 tiếp theo ngắt trang mới");
-    assert.strictEqual(h2Second.pageBreakBefore, true, "H2 tiếp theo ngắt trang mới");
+    assert.ok(!h3Second.pageBreakBefore, "H3 không ngắt trang");
+    assert.ok(!h2Second.pageBreakBefore, "H2 không ngắt trang");
 
     // 6 dòng A..F dài được gom thành bảng 2 cột x 3 hàng
     const bankTbl = ex.blocks.find(b => b.kind === "table" && b.mcq && b.rows.length === 3 && b.rows[0].length === 2);
